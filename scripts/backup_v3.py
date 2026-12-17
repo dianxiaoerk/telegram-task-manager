@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from task_manager.backup import BackupError, create_snapshot, restore_snapshot, verify_snapshot
+from task_manager.backup_crypto import encryption_key_from_env
 from task_manager.r2 import R2Error, R2Client, config_from_env
 
 
@@ -30,8 +31,12 @@ def main(argv=None):
     restore_parser.add_argument('snapshot_dir')
     restore_parser.add_argument('destination_dir')
 
-    upload_parser = subparsers.add_parser('upload', help='显式上传已验证快照到 R2，遇到同名对象时停止')
+    upload_parser = subparsers.add_parser('upload', help='客户端加密后显式上传已验证快照到 R2')
     upload_parser.add_argument('snapshot_dir')
+
+    download_parser = subparsers.add_parser('download', help='下载并验证客户端加密的 R2 快照')
+    download_parser.add_argument('backup_prefix')
+    download_parser.add_argument('snapshot_dir')
 
     args = parser.parse_args(argv)
     try:
@@ -42,7 +47,13 @@ def main(argv=None):
         elif args.command == 'restore':
             result = restore_snapshot(args.snapshot_dir, args.destination_dir)
         elif args.command == 'upload':
-            result = R2Client(config_from_env()).upload_snapshot(args.snapshot_dir)
+            result = R2Client(config_from_env()).upload_snapshot(
+                args.snapshot_dir, encryption_key=encryption_key_from_env(),
+            )
+        elif args.command == 'download':
+            result = R2Client(config_from_env()).download_snapshot(
+                args.backup_prefix, args.snapshot_dir, encryption_key=encryption_key_from_env(),
+            )
     except (BackupError, R2Error) as error:
         print(f'备份操作失败：{error}', file=sys.stderr)
         return 1

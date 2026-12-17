@@ -71,19 +71,36 @@
 .venv/bin/python scripts/backup_v3.py restore /private/tmp/tgm-snapshot /private/tmp/tgm-restore
 ```
 
-快照包含 SQLite 一致副本、`sessions/` 普通文件和 `manifest.json`。清单记录格式版本、数据库 schema 版本、文件大小和 SHA-256。校验会拒绝符号链接、额外文件、篡改内容、损坏数据库和不完整清单。恢复目标必须不存在，已有目录不会被覆盖。快照与恢复子命令不保存凭据、不上传 R2，也不替代正式的加密、保留和恢复演练。
+本地快照目录包含 SQLite 数据库、`sessions/` 文件和明文 `manifest.json`，按含有登录凭据的数据保护。清单记录格式版本、数据库 schema 版本、文件大小和 SHA-256。校验会拒绝符号链接、额外文件、篡改内容、损坏数据库和不完整清单。恢复目标必须不存在，已有目录不会被覆盖。R2 的 `upload` 会在传输前加密每个文件和 manifest，本地快照不会被改写或加密。
 
-上传是独立的显式命令。它重新校验快照，再按 manifest 上传数据库、会话文件和清单，不运行应用调度。对象使用清单摘要命名空间，避免不同快照互相覆盖：
+上传是独立的显式命令。它重新校验本地快照，再将数据库、会话文件和清单分别用 AES-256-GCM 客户端加密后上传，不运行应用调度。R2 对象名不包含原始文件路径，manifest 也加密；对象认证数据绑定备份 ID 和对象编号。R2 仍可观察对象数量、密文大小与传输时间，无法从加密 manifest 直接读取路径和校验清单。
+
+密钥是 32 字节高熵值，以 64 位十六进制环境变量 `TGM_BACKUP_ENCRYPTION_KEY` 提供。可用 `.venv/bin/python -c 'import secrets; print(secrets.token_hex(32))'` 生成。它与 R2 API 密钥分开保管，按项目约定将密钥和恢复说明保存至 iCloud `服务器/`。丢失密钥后不能解密远端快照。不要把该值提交到仓库或保存到 R2。
+
+上传只传递已验证快照。真实环境从受限配置提供 R2 凭据和备份密钥：
 
 ```sh
-TGM_R2_ENDPOINT=... TGM_R2_ACCESS_KEY_ID=... TGM_R2_SECRET_ACCESS_KEY=... TGM_R2_BUCKET=... \
+TGM_R2_ENDPOINT=... TGM_R2_ACCESS_KEY_ID=... TGM_R2_SECRET_ACCESS_KEY=... TGM_R2_BUCKET=... TGM_R2_PREFIX=tgm \
+TGM_BACKUP_ENCRYPTION_KEY=... \
   .venv/bin/python scripts/backup_v3.py upload /private/tmp/tgm-snapshot
 ```
 
-上传器使用 R2 的 S3 签名请求，错误信息不包含密钥。当前未配置真实 R2 凭据，测试使用假传输验证请求和对象清单。
+上传器使用 R2 的 S3 签名请求，错误信息不包含密钥。当前未配置真实 R2 凭据，测试使用假传输验证上传和恢复。上传输出的 `prefix` 是下载定位符。
 
 快照工具持有与 Runtime 相同的独占锁，服务仍在运行时无法复制会话。清单校验包含数据库版本、必要结构、外键和正式账号会话，目录无法读取时整次失败。快照格式仍为 v1，可原样保存并验证 schema v1 或 v2。恢复目标必须位于源快照目录之外，发布时再次保证目标不存在。
 
-上传逐文件验证实际读取的字节，完成后再核对文件和清单，最后发布清单。每个对象都带条件写入，同名对象返回 409 或 412 时停止，不覆盖已有对象。重复上传或中断后重新上传同一快照需要核对对象或改用新的 TGM_R2_PREFIX，当前没有自动续传。
+每个加密对象逐块校验本地快照内容，manifest 最后上传作为完整标记。每个对象带条件写入，避免覆盖已有对象。相同快照和密钥映射到相同备份前缀。若上传响应丢失或对象已存在，客户端会读取远端对象，验证认证标签、明文大小及 SHA-256；manifest 还会与本地加密清单逐字节比较。只有通过验证的对象才会跳过。重试时缺少的对象会新传；若一次 PUT 未确认且随后无法读取、核验该对象，当前命令会停止并输出备份前缀，之后重新运行 `upload` 再试。内容不匹配时保留远端对象并停止。成功结果中的 `uploaded_bytes` 表示本轮通过成功响应确认的上传字节数，`verified_existing_objects` 表示核验后复用的对象数。
 
-正式发布前须补充并演练实际 R2 上传、加密、保留与恢复流程。快照必须在停止写入后复制完整数据库及 session 的 SQLite 配套文件，或使用 SQLite backup API；不能只拷贝一个仍在写入的主数据库。恢复到新独立目录，在隔离网关下核验 schema、账号/任务/历史数量、unknown 动作、配额和撤回义务，再申请真实连接验收。恢复旧备份后对可能已发出的动作保持 unknown，不静默清掉防重。
+将上传结果中的前缀传给 `download`。下载先认证加密清单，再按其对象编号取回数据，验证认证标签、明文大小、manifest、数据库结构和会话路径，全部通过后才发布到新的本地快照目录：
+
+```sh
+TGM_R2_ENDPOINT=... TGM_R2_ACCESS_KEY_ID=... TGM_R2_SECRET_ACCESS_KEY=... TGM_R2_BUCKET=... TGM_R2_PREFIX=tgm \
+TGM_BACKUP_ENCRYPTION_KEY=... \
+  .venv/bin/python scripts/backup_v3.py download '<复制 upload 输出的 prefix>' /private/tmp/tgm-downloaded
+.venv/bin/python scripts/backup_v3.py verify /private/tmp/tgm-downloaded
+.venv/bin/python scripts/backup_v3.py restore /private/tmp/tgm-downloaded /private/tmp/tgm-restored
+```
+
+当前客户端只需要 `PutObject` 与 `GetObject` 权限，不列举或删除对象。R2 桶级保留策略与恢复演练仍需按选定的保留要求配置和验收。
+
+正式发布前须演练真实 R2 上传、下载和恢复流程。快照必须在停止写入后复制完整数据库及 session 的 SQLite 配套文件，或使用 SQLite backup API；不能只拷贝一个仍在写入的主数据库。恢复到新独立目录，在隔离网关下核验 schema、账号／任务／历史数量、unknown 动作、配额和撤回义务，再申请真实连接验收。恢复旧备份后对可能已发出的动作保持 unknown，不静默清掉防重。

@@ -8,6 +8,7 @@ from __future__ import annotations
 import ctypes
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -100,11 +101,27 @@ class VerifiedSnapshot:
                 raise BackupError(f'快照校验失败：{entry["path"]}')
 
     def read_payload(self, entry: dict) -> bytes:
-        with _open_regular(self.root, _safe_relative(entry['path'])) as stream:
-            payload = stream.read(entry['size'] + 1)
-        if len(payload) != entry['size'] or hashlib.sha256(payload).hexdigest() != entry['sha256']:
+        payload = io.BytesIO()
+        self.copy_payload(entry, payload)
+        return payload.getvalue()
+
+    def copy_payload(self, entry: dict, target):
+        for block in self.iter_payload(entry):
+            written = target.write(block)
+            if written != len(block):
+                raise BackupError(f'写入快照文件失败：{entry["path"]}')
+
+    def iter_payload(self, entry: dict):
+        digest = hashlib.sha256()
+        size = 0
+        relative = _safe_relative(entry['path'])
+        with _open_regular(self.root, relative) as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(block)
+                size += len(block)
+                yield block
+        if size != entry['size'] or digest.hexdigest() != entry['sha256']:
             raise BackupError(f'快照文件在校验后变化：{entry["path"]}')
-        return payload
 
     def checked_manifest(self) -> bytes:
         with _open_regular(self.root, Path(MANIFEST_NAME)) as stream:

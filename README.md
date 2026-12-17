@@ -41,12 +41,13 @@ E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e
 .venv/bin/python scripts/backup_v3.py snapshot var/v3-live /private/tmp/tgm-snapshot
 .venv/bin/python scripts/backup_v3.py verify /private/tmp/tgm-snapshot
 .venv/bin/python scripts/backup_v3.py restore /private/tmp/tgm-snapshot /private/tmp/tgm-restore
-# 显式上传前由受限运行环境提供以下变量
+# 显式上传前由受限运行环境提供 R2 凭据和独立的 64 位十六进制备份密钥
 TGM_R2_ENDPOINT=... TGM_R2_ACCESS_KEY_ID=... TGM_R2_SECRET_ACCESS_KEY=... TGM_R2_BUCKET=... \
+TGM_BACKUP_ENCRYPTION_KEY=... \
   .venv/bin/python scripts/backup_v3.py upload /private/tmp/tgm-snapshot
 ```
 
-工具不会自动上传或覆盖已有目录。`upload` 只上传已通过校验的快照，长期应用数据仍按运行说明保存到 Cloudflare R2。
+`upload` 仅在显式调用时上传通过校验的加密快照。密钥必须脱离 R2 单独保管。用返回的 `prefix` 和同一密钥执行 `download`，随后 `verify` 并恢复到新目录。长期备份目标按运行说明指向 Cloudflare R2，本仓库当前以假传输验证，尚未接入真实桶。
 
 正式运行配置与恢复说明见 [运行说明](docs/rebuild/operations.md)。不读取旧 `.env`，也不自动导入旧账号、任务或会话。
 

@@ -431,5 +431,40 @@ class BackupTests(unittest.TestCase):
         self.assertNotIn('synthetic session bytes', text)
 
 
+class BackupCliTests(unittest.TestCase):
+    def test_upload_cli_requires_the_local_encryption_key(self):
+        key = bytes(range(32))
+        config = object()
+        with (
+            patch.object(backup_v3, 'config_from_env', return_value=config),
+            patch.object(backup_v3, 'encryption_key_from_env', return_value=key, create=True),
+            patch.object(backup_v3, 'R2Client') as client_type,
+            redirect_stdout(io.StringIO()),
+        ):
+            client_type.return_value.upload_snapshot.return_value = {'prefix': 'tgm/backup-example'}
+            self.assertEqual(backup_v3.main(['upload', '/tmp/snapshot']), 0)
+        client_type.assert_called_once_with(config)
+        client_type.return_value.upload_snapshot.assert_called_once_with(
+            '/tmp/snapshot', encryption_key=key,
+        )
+
+    def test_download_cli_passes_authenticated_prefix_and_new_snapshot_path(self):
+        key = bytes(range(32))
+        config = object()
+        prefix = 'tgm/backup-' + 'ab' * 16
+        with (
+            patch.object(backup_v3, 'config_from_env', return_value=config),
+            patch.object(backup_v3, 'encryption_key_from_env', return_value=key, create=True),
+            patch.object(backup_v3, 'R2Client') as client_type,
+            redirect_stdout(io.StringIO()),
+        ):
+            client_type.return_value.download_snapshot.return_value = {'format_version': 1}
+            self.assertEqual(backup_v3.main(['download', prefix, '/tmp/local-snapshot']), 0)
+        client_type.assert_called_once_with(config)
+        client_type.return_value.download_snapshot.assert_called_once_with(
+            prefix, '/tmp/local-snapshot', encryption_key=key,
+        )
+
+
 if __name__ == '__main__':
     unittest.main()
