@@ -35,6 +35,16 @@ E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e
 
 合成性能检查使用 `.venv/bin/python scripts/benchmark_v3.py`，只操作临时 SQLite 数据，不读取运行目录。
 
+新版提供本地快照工具作为 R2 上传前的准备步骤。执行前先停止服务，并确认目标目录不含真实生产数据：
+
+```bash
+.venv/bin/python scripts/backup_v3.py snapshot var/v3-live /private/tmp/tgm-snapshot
+.venv/bin/python scripts/backup_v3.py verify /private/tmp/tgm-snapshot
+.venv/bin/python scripts/backup_v3.py restore /private/tmp/tgm-snapshot /private/tmp/tgm-restore
+```
+
+工具不会自动上传、覆盖已有目录或连接 Cloudflare。长期应用数据仍按运行说明保存到 Cloudflare R2。
+
 正式运行配置与恢复说明见 [运行说明](docs/rebuild/operations.md)。不读取旧 `.env`，也不自动导入旧账号、任务或会话。
 
 ## 旧生产基线

@@ -46,4 +46,16 @@
 
 遵循用户跨项目规则：数据库、应用数据、账号 session 和服务状态备份保存到 Cloudflare R2，优先沿用该服务已有仓库与保留策略；密钥、必要接入配置和文档备份保存到 iCloud 服务器/。本轮只有可重建演示数据，未创建生产数据备份或接入 R2。
 
+### 本地一致快照
+
+新版提供 `scripts/backup_v3.py` 生成 R2 上传前的本地快照。执行前停止服务，确认没有其他写入实例，并为快照选择源目录之外的新路径：
+
+```sh
+.venv/bin/python scripts/backup_v3.py snapshot var/v3-live /private/tmp/tgm-snapshot
+.venv/bin/python scripts/backup_v3.py verify /private/tmp/tgm-snapshot
+.venv/bin/python scripts/backup_v3.py restore /private/tmp/tgm-snapshot /private/tmp/tgm-restore
+```
+
+快照包含 SQLite 一致副本、`sessions/` 普通文件和 `manifest.json`。清单记录格式版本、数据库 schema 版本、文件大小和 SHA-256。校验会拒绝符号链接、额外文件、篡改内容、损坏数据库和不完整清单。恢复目标必须不存在，已有目录不会被覆盖。工具只负责本地快照与恢复，不保存凭据、不上传 R2，也不替代正式的加密、保留和恢复演练。
+
 正式发布前须补充并演练实际 R2 上传、加密、保留与恢复流程。快照必须在停止写入后复制完整数据库及 session 的 SQLite 配套文件，或使用 SQLite backup API；不能只拷贝一个仍在写入的主数据库。恢复到新独立目录，在隔离网关下核验 schema、账号/任务/历史数量、unknown 动作、配额和撤回义务，再申请真实连接验收。恢复旧备份后对可能已发出的动作保持 unknown，不静默清掉防重。

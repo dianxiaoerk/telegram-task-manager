@@ -32,6 +32,12 @@ Store(path: str | Path) 打开并初始化，close()。每次操作事务提交�
 - add_retraction(account_id,target,message_id:int,due_at:str) -> dict；due_retractions(now:str) -> list[dict]；finish_retraction(id,status,reason='')。done/unknown 不再自动重复；pending/failed 在同账号恢复后可重试，但网络结果不确定为 unknown。
 - stats(day_start:str) -> dict，api.md 中 stats 字段。
 
+## backup.py
+
+- `create_snapshot(source_dir, snapshot_dir) -> manifest`：使用 SQLite backup API 复制一致数据库，并复制普通 `sessions/` 文件；目标必须不存在。
+- `verify_snapshot(snapshot_dir) -> manifest`：校验清单、文件路径、大小、SHA-256、额外文件和 SQLite 完整性。
+- `restore_snapshot(snapshot_dir, destination_dir) -> manifest`：先校验快照，再恢复到不存在的新目录，不覆盖已有数据。
+
 ## gateway.py
 
 Gateway 中所有方法 async：connect(account:dict)、disconnect(account_id)、close()、send(account_id,target,text,reply_to:int|None=None) -> {message_id:int}、click(account_id,target,text,message_id:int|None=None) -> {message_id:int|None}、delete(account_id,target,message_id:int)。
