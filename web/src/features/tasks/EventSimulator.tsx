@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { FlaskConical, Send } from 'lucide-react'
-import { useWorkbench } from '../context'
-import { endpointId, request } from '../lib/api'
-import { lines } from '../lib/format'
-import { navigate, useMutation } from '../lib/hooks'
-import type { MatchResult, Run, Task } from '../types'
-import { Badge, Button, Dialog, ErrorNotice, Field, Notice } from './ui'
+import { useWorkbench } from '../../context'
+import { endpointId, request } from '../../lib/api'
+import { lines } from '../../lib/format'
+import { navigate, useMutation } from '../../lib/hooks'
+import type { MatchResult, Run, Task } from '../../types'
+import { Badge, Button, Dialog, ErrorNotice, Field, Notice } from '../../components/ui'
 export function EventSimulator({
   task,
   onClose,

@@ -5,9 +5,9 @@ including GatewayUncertain, must be treated as an unknown outcome by callers.
 QR uses TelethonGateway._new_qr_client(path) and _adopt_client(account, client,
 guard=...). Adoption transfers ownership only on a successful return; guard is
 checked immediately before publication, without an intervening await.
-submission_guard(callback) installs a synchronous, context-local validation
-callback for lease checks and the final check before each action RPC. Callback
-exceptions propagate unchanged before submission, outside _rpc.
+submission_guard(callback, *, task=None, event=None, reply_to_message_id=None)
+binds an action to its task and trigger. Lease checks invoke the callback
+synchronously before each action RPC. Its exceptions propagate outside _rpc.
 """
 from __future__ import annotations
 
@@ -15,42 +15,16 @@ import asyncio
 import importlib
 import inspect
 import math
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path
 from typing import Any, Callable
 
-
-_submission_guard: ContextVar[Callable[[], Any] | None] = ContextVar('submission_guard', default=None)
-
-
-@contextmanager
-def submission_guard(callback: Callable[[], Any]):
-    """Validate synchronously before submission; raise to stop the action.
-
-    Use with ``with submission_guard(callback): await gateway.send(...)``.
-    The callback may return any value. Nested scopes restore the previous
-    callback on exit, including when the action raises or is cancelled.
-    """
-    token = _submission_guard.set(callback)
-    try:
-        yield
-    finally:
-        _submission_guard.reset(token)
-
-
-class GatewayRejected(RuntimeError):
-    """The transport can prove that no action RPC was submitted."""
-
-    def __init__(self, message='动作未提交', *, code='gateway_rejected', status=409):
-        super().__init__(message)
-        self.message, self.code, self.status = message, code, status
-        self.fields = None
-
-
-class GatewayUncertain(RuntimeError):
-    """An action RPC started; its remote outcome is not known. Never retry it."""
+from .accounts.sessions import resolve_session
+from .transport import GatewayRejected, GatewayUncertain
+from .transport.submission import (
+    button_labels, current_submission, is_message_id as _message_id, message_text, submission_guard,
+)
 
 
 @dataclass
@@ -118,10 +92,6 @@ async def _dispose_client(client, handlers=()):
 
 async def _release(client, handlers=()):
     await _await_cleanup(asyncio.create_task(_dispose_client(client, handlers)))
-
-
-def _message_id(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def _canonical_id(value):
@@ -207,6 +177,8 @@ class Gateway:
                 if not await connection.client.is_user_authorized():
                     raise GatewayRejected('账号尚未授权，请重新扫码')
                 self._check_connect(slot, generation)
+                await self._verify_owner(account, connection.client)
+                self._check_connect(slot, generation)
                 if not connection.client.is_connected():
                     raise GatewayRejected('账号连接未建立')
                 self._install_handlers(str(account['id']), connection)
@@ -249,6 +221,9 @@ class Gateway:
     def _make_client(self, account):
         raise NotImplementedError
 
+    async def _verify_owner(self, account, client):
+        """Live transports must verify the authenticated account before use."""
+
     def _install_handlers(self, account_id, connection):
         pass
 
@@ -265,7 +240,7 @@ class Gateway:
         slot = self._slots.get(str(account_id))
         if not slot or slot.connection is not connection or not self.is_connected(account_id):
             raise GatewayRejected('账号连接已变化，动作未提交')
-        guard = _submission_guard.get()
+        guard = current_submission.get().callback
         if guard is not None:
             guard()
 
@@ -305,18 +280,27 @@ class _FakeClient:
 class FakeGateway(Gateway):
     """Offline action simulation; calls contains only submitted action dicts."""
 
-    def __init__(self, simulation_delay=0.05):
+    def __init__(self, simulation_delay=0.05, *, next_message_id: Callable[[], int] | None = None):
         super().__init__()
         if not isinstance(simulation_delay, (int, float)) or not math.isfinite(simulation_delay) or simulation_delay < 0:
             raise ValueError('simulation_delay must be finite and non-negative')
         self.simulation_delay = simulation_delay
         self.calls: list[dict] = []
-        self._next_message = 0
+        self._next_message_id = count(1).__next__ if next_message_id is None else next_message_id
         self._sent_messages = {}
         self._synthetic_replies = {}
 
     def _make_client(self, account):
         return _FakeClient()
+
+    def _allocate_message_id(self):
+        try:
+            message_id = self._next_message_id()
+        except Exception as error:
+            raise GatewayRejected('无法分配模拟消息编号') from error
+        if not _message_id(message_id):
+            raise GatewayRejected('模拟消息编号无效')
+        return message_id
 
     async def _before_action(self, account_id):
         connection = self._lease(account_id)
@@ -327,17 +311,31 @@ class FakeGateway(Gateway):
         if not isinstance(text, str) or not text or (reply_to is not None and not _message_id(reply_to)):
             raise GatewayRejected('消息或回复来源无效')
         await self._before_action(account_id)
-        self._next_message += 1
+        current_submission.get().check_destination(account_id, target)
+        message_id = self._allocate_message_id()
         self.calls.append(dict(type='send', account_id=str(account_id), target=str(target),
-                               text=text, reply_to=reply_to, message_id=self._next_message))
-        self._sent_messages[self._next_message] = (str(account_id), str(target), self.generation(account_id))
-        return {'message_id': self._next_message}
+                               text=text, reply_to=reply_to, message_id=message_id))
+        self._sent_messages[message_id] = (str(account_id), str(target), self.generation(account_id))
+        return {'message_id': message_id}
 
     async def click(self, account_id, target, text, message_id=None):
         # No fabricated recent-message source: ambiguous sign-in is rejected.
         if not _message_id(message_id) or not isinstance(text, str) or not text:
             raise GatewayRejected('点击需要明确的原消息和按钮文字')
         await self._before_action(account_id)
+        submission = current_submission.get()
+        submission.check_destination(account_id, target)
+        if submission.event:
+            if 'message_id' in submission.event:
+                submission.event_message_id(message_id)
+            buttons = submission.event.get('buttons')
+            if not isinstance(buttons, list) or buttons.count(text) != 1:
+                raise GatewayRejected('按钮文字必须精确且唯一')
+        command = submission.sign_command(message_id)
+        if command is not None:
+            key = (str(account_id), str(target), self.generation(account_id), command, text)
+            if self._synthetic_replies.get(key) != message_id:
+                raise GatewayRejected('未找到本次指令的模拟回复')
         self.calls.append(dict(type='click', account_id=str(account_id), target=str(target),
                                text=text, message_id=message_id))
         return {'message_id': message_id}
@@ -362,8 +360,7 @@ class FakeGateway(Gateway):
             raise GatewayRejected('签到按钮必须关联当前连接中本账号向该目标发送的消息')
         key = (*source, reply_to_message_id, text)
         if key not in self._synthetic_replies:
-            self._next_message += 1
-            self._synthetic_replies[key] = self._next_message
+            self._synthetic_replies[key] = self._allocate_message_id()
         return self._synthetic_replies[key]
 
 
@@ -396,33 +393,56 @@ class TelethonGateway(Gateway):
                                        raise_last_call_error=True)
 
     def _make_client(self, account):
-        session_path = account.get('session_path')
-        if not session_path:
+        if account.get('mode') == 'live' or account.get('session_path'):
+            try:
+                session_path = resolve_session(self.session_dir, account)
+            except (ValueError, OSError, TypeError) as error:
+                raise GatewayRejected('本工作区内的账号会话缺失或无效') from error
+        else:
             account_id = str(account['id'])
             if Path(account_id).name != account_id or account_id in ('.', '..'):
                 raise GatewayRejected('账号会话路径无效')
             session_path = self.session_dir / account_id
-        return self._new_qr_client(Path(session_path))
+        return self._new_qr_client(session_path)
+
+    async def _verify_owner(self, account, client):
+        if account.get('mode') != 'live':
+            return
+        try:
+            user = await client.get_me()
+        except Exception as error:
+            raise GatewayRejected('无法核实 Telegram 会话所属账号') from error
+        user_id = getattr(user, 'id', None)
+        if type(user_id) is not int or user_id <= 0 or account['id'] != f'tg_{user_id}':
+            raise GatewayRejected('Telegram 会话与账号不匹配')
 
     async def _adopt_client(self, account, client, *, guard: Callable[[], bool]):
         """Take an already-authorized QR client; failure retains QR ownership."""
         if self._closed or not guard() or not client.is_connected():
             raise GatewayRejected('扫码连接已失效')
+        account = dict(account)
         account_id = str(account['id'])
         slot = self._slots.setdefault(account_id, _Slot())
-        slot.generation += 1
         generation = slot.generation
         current = asyncio.current_task()
-        for pending in tuple(slot.pending):
-            if pending is not current:
-                pending.cancel()
         slot.pending.add(current)
-        connection = _Connection(client, generation)
+        connection = _Connection(client, generation + 1)
         try:
+            # A failed identity check must not evict a working connection.
+            await self._verify_owner(account, client)
+            self._check_connect(slot, generation, guard)
+            if not client.is_connected():
+                raise GatewayRejected('扫码连接已失效')
+            slot.generation = generation = connection.generation
+            for pending in tuple(slot.pending):
+                if pending is not current:
+                    pending.cancel()
             async with slot.lock:
                 self._check_connect(slot, generation, guard)
                 await self._drop(slot)
                 self._check_connect(slot, generation, guard)
+                if not client.is_connected():
+                    raise GatewayRejected('扫码连接已失效')
                 self._install_handlers(account_id, connection)
                 self._check_connect(slot, generation, guard)
                 slot.connection = connection
@@ -466,13 +486,8 @@ class TelethonGateway(Gateway):
                 sender = self._peer_id(getattr(event, 'sender_id', None))
                 if sender is None:
                     sender = self._peer_id(getattr(message, 'sender_id', None))
-                buttons = [button.text for row in (getattr(message, 'buttons', None) or [])
-                           for button in row if isinstance(getattr(button, 'text', None), str)]
-                text = getattr(message, 'raw_text', None)
-                if not isinstance(text, str):
-                    text = getattr(message, 'message', '') or ''
-                payload = dict(target=target, message_id=message_id, text=text,
-                               buttons=buttons, sender=sender, edited=_edited)
+                payload = dict(target=target, message_id=message_id, text=message_text(message),
+                               buttons=button_labels(message), sender=sender, edited=_edited)
                 cached_sender = getattr(event, 'sender', None)
                 username = getattr(cached_sender, 'username', None)
                 if isinstance(username, str) and username:
@@ -488,32 +503,26 @@ class TelethonGateway(Gateway):
             connection.client.add_event_handler(handle, event)
             connection.handlers.append((handle, event))
 
-    async def _resolve(self, account_id, target):
+    async def _resolve(self, account_id, target, *, full=False):
         connection = self._lease(account_id)
         if not isinstance(target, (str, int)) or isinstance(target, bool) or not str(target):
             raise GatewayRejected('目标无效')
         numeric = _canonical_id(target)
         try:
-            entity = await connection.client.get_input_entity(int(numeric) if numeric is not None else target)
+            lookup = connection.client.get_entity if full else connection.client.get_input_entity
+            entity = await lookup(int(numeric) if numeric is not None else target)
         except Exception as error:
             raise GatewayRejected('无法解析目标，动作未提交') from error
         self._check_lease(account_id, connection)
+        # Telethon's cache can return a different peer type for the same bare ID.
+        canonical = self._peer_id(entity)
+        if canonical in (None, '0') or (numeric is not None and numeric != canonical):
+            raise GatewayRejected('无法核实目标类型和编号，动作未提交')
         return connection, entity
 
     async def resolve_target(self, account_id, target):
-        connection = self._lease(account_id)
-        if not isinstance(target, (str, int)) or isinstance(target, bool) or not str(target):
-            raise GatewayRejected('目标无效')
-        numeric = _canonical_id(target)
-        try:
-            entity = await connection.client.get_entity(int(numeric) if numeric is not None else target)
-        except Exception as error:
-            raise GatewayRejected('无法解析目标') from error
-        self._check_lease(account_id, connection)
-        canonical = self._peer_id(entity)
-        if canonical is None:
-            raise GatewayRejected('目标没有可确认的固定编号')
-        return canonical
+        _, entity = await self._resolve(account_id, target, full=True)
+        return self._peer_id(entity)
 
     def _callback(self, message, text):
         matches = [button for row in (getattr(message, 'buttons', None) or [])
@@ -526,21 +535,29 @@ class TelethonGateway(Gateway):
             raise GatewayRejected('仅允许回调按钮，不操作 URL 或其他按钮')
         return button
 
+    def _bot_id(self, entity):
+        bot_id = self._peer_id(entity)
+        if (not isinstance(entity, self._telethon().tl.types.User) or getattr(entity, 'bot', None) is not True
+                or bot_id is None or int(bot_id) <= 0):
+            raise GatewayRejected('关联签到按钮仅支持与真实 Bot 的私聊')
+        return bot_id
+
+    def _message_chat(self, message):
+        chat = getattr(message, 'chat_id', None)
+        return self._peer_id(chat if chat is not None else getattr(message, 'peer_id', None))
+
+    def _is_bot_reply(self, message, bot_id, command):
+        reply_to = getattr(message, 'reply_to_msg_id', None)
+        return (getattr(message, 'out', None) is False
+                and self._peer_id(getattr(message, 'sender_id', None)) == bot_id
+                and self._message_chat(message) == bot_id
+                and _message_id(reply_to) and reply_to == command)
+
     async def find_button_message(self, account_id, target, text, reply_to_message_id):
         if not _message_id(reply_to_message_id) or not isinstance(text, str) or not text:
             raise GatewayRejected('签到点击缺少本次发送消息的明确来源')
-        connection = self._lease(account_id)
-        numeric = _canonical_id(target)
-        try:
-            entity = await connection.client.get_entity(int(numeric) if numeric is not None else target)
-        except Exception as error:
-            raise GatewayRejected('无法确认签到 Bot 来源') from error
-        self._check_lease(account_id, connection)
-        telethon = self._telethon()
-        bot_id = self._peer_id(entity)
-        if (not isinstance(entity, telethon.tl.types.User) or not getattr(entity, 'bot', False)
-                or bot_id is None or int(bot_id) <= 0):
-            raise GatewayRejected('关联签到按钮仅支持与真实 Bot 的私聊')
+        connection, entity = await self._resolve(account_id, target, full=True)
+        bot_id = self._bot_id(entity)
         try:
             messages = await connection.client.get_messages(entity, limit=20)
         except Exception as error:
@@ -550,13 +567,9 @@ class TelethonGateway(Gateway):
             raise GatewayRejected('关联签到消息结果无效')
         candidates = []
         for message in messages:
-            if (getattr(message, 'out', None) is not False
-                    or self._peer_id(getattr(message, 'sender_id', None)) != bot_id
-                    or self._peer_id(getattr(message, 'chat_id', None)) != bot_id
-                    or getattr(message, 'reply_to_msg_id', None) != reply_to_message_id):
+            if not self._is_bot_reply(message, bot_id, reply_to_message_id):
                 continue
-            if not any(getattr(button, 'text', None) == text
-                       for row in (getattr(message, 'buttons', None) or []) for button in row):
+            if text not in button_labels(message):
                 continue
             self._callback(message, text)
             message_id = getattr(message, 'id', None)
@@ -567,16 +580,44 @@ class TelethonGateway(Gateway):
             raise GatewayRejected('没有唯一且明确回复本次发送的签到按钮消息')
         return candidates[0]
 
+    async def _refresh_message(self, account_id, connection, entity, message_id):
+        try:
+            message = await connection.client.get_messages(entity, ids=message_id)
+        except Exception as error:
+            raise GatewayRejected('无法刷新原消息，动作未提交') from error
+        self._check_lease(account_id, connection)
+        if isinstance(message, (list, tuple)):
+            message = message[0] if len(message) == 1 else None
+        actual_id = getattr(message, 'id', None)
+        if not _message_id(actual_id) or actual_id != message_id:
+            raise GatewayRejected('原消息不存在或已变化')
+        if getattr(message, 'out', None) is not False or self._message_chat(message) != self._peer_id(entity):
+            raise GatewayRejected('无法确认原消息来源')
+        sender_id = self._peer_id(getattr(message, 'sender_id', None))
+        sender = getattr(message, 'sender', None)
+        if sender is not None and self._peer_id(sender) != sender_id:
+            raise GatewayRejected('原消息的发送者信息不一致')
+        current_submission.get().check_match(message, sender_id)
+        return message
+
     async def _rpc(self, action):
         try:
             return await action()
-        except (Exception, asyncio.CancelledError) as error:
+        except asyncio.CancelledError as error:
+            # Preserve cancellation for the engine while marking the RPC in doubt.
+            raise GatewayUncertain('请求中断，结果不确定，请核对目标。不会自动重发') from error
+        except Exception as error:
             raise GatewayUncertain('请求结果不确定，请核对目标；不会自动重发') from error
 
     async def send(self, account_id, target, text, reply_to=None):
         if not isinstance(text, str) or not text or (reply_to is not None and not _message_id(reply_to)):
             raise GatewayRejected('消息或回复来源无效')
         connection, entity = await self._resolve(account_id, target)
+        submission = current_submission.get()
+        submission.check_destination(account_id, target, self._peer_id(entity))
+        original = submission.event_message_id(reply_to)
+        if original is not None:
+            await self._refresh_message(account_id, connection, entity, original)
         self._check_lease(account_id, connection)
         result = await self._rpc(lambda: connection.client.send_message(
             entity, text, reply_to=reply_to, parse_mode=None))
@@ -590,21 +631,15 @@ class TelethonGateway(Gateway):
         # similarly named button, even if an earlier event supplied one.
         if not _message_id(message_id) or not isinstance(text, str) or not text:
             raise GatewayRejected('点击需要明确的原消息和按钮文字')
-        connection, entity = await self._resolve(account_id, target)
-        try:
-            message = await connection.client.get_messages(entity, ids=message_id)
-        except Exception as error:
-            raise GatewayRejected('无法刷新原消息，点击未提交') from error
-        self._check_lease(account_id, connection)
-        if isinstance(message, (list, tuple)):
-            message = message[0] if len(message) == 1 else None
-        if message is None or getattr(message, 'id', None) != message_id:
-            raise GatewayRejected('原消息不存在或已变化')
-        source = self._peer_id(getattr(message, 'chat_id', None))
-        if source is None:
-            source = self._peer_id(getattr(message, 'peer_id', None))
-        if source is None or source != self._peer_id(entity):
-            raise GatewayRejected('无法确认按钮所属对话')
+        submission = current_submission.get()
+        command = submission.sign_command(message_id)
+        connection, entity = await self._resolve(account_id, target, full=command is not None)
+        submission.check_destination(account_id, target, self._peer_id(entity))
+        submission.event_message_id(message_id)
+        bot_id = self._bot_id(entity) if command is not None else None
+        message = await self._refresh_message(account_id, connection, entity, message_id)
+        if command is not None and not self._is_bot_reply(message, bot_id, command):
+            raise GatewayRejected('最新消息不是该 Bot 对本次签到指令的回复')
         button = self._callback(message, text)
         telethon = self._telethon()
         # Bypass MessageButton.click, which can hide callback response timeouts.

@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Eye, Save } from 'lucide-react'
+import { Button } from '../../components/ui'
+
+export function TaskEditorActions({
+  reviewing,
+  busy,
+  blocked,
+  onBack,
+  onSave,
+}: {
+  reviewing: boolean
+  busy: boolean
+  blocked: boolean
+  onBack: () => void
+  onSave: () => void
+}) {
+  const lastTap = useRef<{ x: number; y: number; time: number } | null>(null)
+  const feedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [tapSuppressed, setTapSuppressed] = useState(false)
+  useEffect(() => () => clearTimeout(feedbackTimer.current), [])
+  return (
+    <div className="dialog-footer task-editor-footer">
+      <Button
+        variant="ghost"
+        icon={reviewing ? ArrowLeft : undefined}
+        onClick={onBack}
+        disabled={busy}
+      >
+        {reviewing ? '返回编辑' : '取消'}
+      </Button>
+      {reviewing ? (
+        <Button
+          key="save"
+          variant="primary"
+          icon={Save}
+          busy={busy}
+          disabled={blocked}
+          onClick={(event) => {
+            const tap = lastTap.current
+            // Keyboard and assistive activation have zero detail and need no delay.
+            if (
+              event.detail > 0 &&
+              tap &&
+              event.timeStamp - tap.time < 500 &&
+              Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < 32
+            ) {
+              setTapSuppressed(true)
+              if (!feedbackTimer.current) {
+                const remaining = Math.max(0, 500 - (event.timeStamp - tap.time))
+                feedbackTimer.current = setTimeout(() => {
+                  feedbackTimer.current = undefined
+                  setTapSuppressed(false)
+                }, remaining)
+              }
+              return
+            }
+            clearTimeout(feedbackTimer.current)
+            feedbackTimer.current = undefined
+            setTapSuppressed(false)
+            onSave()
+          }}
+        >
+          确认保存
+        </Button>
+      ) : (
+        <Button
+          key="preview"
+          type="submit"
+          variant="primary"
+          icon={Eye}
+          disabled={blocked}
+          onPointerDown={(event) => {
+            lastTap.current =
+              event.pointerType === 'touch'
+                ? { x: event.clientX, y: event.clientY, time: event.timeStamp }
+                : null
+          }}
+        >
+          预览任务摘要
+        </Button>
+      )}
+      {reviewing && tapSuppressed && (
+        <p className="touch-guard-message" role="status">
+          连续点按已忽略。请稍候片刻再确认，或使用键盘激活。
+        </p>
+      )}
+    </div>
+  )
+}

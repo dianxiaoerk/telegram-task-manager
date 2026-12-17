@@ -1,33 +1,14 @@
+import { newIdentifier } from '../../lib/identifiers'
 import { useEffect, useRef, useState } from 'react'
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  Check,
-  Eye,
-  Plus,
-  RefreshCw,
-  Save,
-  Trash2,
-} from 'lucide-react'
-import { endpointId, request } from '../lib/api'
-import { useMutation } from '../lib/hooks'
-import { kindLabel } from '../lib/format'
-import { toDraft, toForm, validateForm } from '../lib/taskForm'
-import type { TaskForm } from '../lib/taskForm'
-import type { Account, Items, Task, TaskKind } from '../types'
-import { Badge, Button, Dialog, ErrorNotice, Field, Notice } from './ui'
+import { ArrowDown, ArrowUp, Check, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { TaskEditorActions } from './TaskEditorActions'
+import { TaskWriteError } from './TaskWriteError'
+import { useTaskEditor } from './useTaskEditor'
+import { kindLabel } from '../../lib/format'
+import type { TaskForm } from '../../lib/taskForm'
+import type { Account, Task, TaskKind } from '../../types'
+import { Badge, Button, Dialog, ErrorNotice, Field, Notice } from '../../components/ui'
 import { TaskSummary } from './TaskSummary'
-function fieldKey(key: string) {
-  const step = /^steps[.](\d+)/.exec(key)
-  if (step) return `step-${step[1]}`
-  if (key.startsWith('match.')) return key.split('.')[1]
-  return key
-    .replace('schedule.', '')
-    .replace('reply.text', 'reply_text')
-    .replace('reply.daily_limit', 'daily_limit')
-    .replace('reply.retract_after', 'retract_after')
-}
 
 export function TaskEditor({
   task,
@@ -42,20 +23,34 @@ export function TaskEditor({
   onClose: () => void
   onSaved: (task: Task) => void
 }) {
-  const [original] = useState(() =>
-    toForm(task, accounts.find((account) => account.enabled)?.id, timezone),
-  )
-  const [form, setForm] = useState<TaskForm>(original)
-  const [revision, setRevision] = useState(task?.revision)
-  const [preview, setPreview] = useState(false)
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [conflict, setConflict] = useState(false)
-  const [reloaded, setReloaded] = useState(false)
+  const {
+    form,
+    update: changeField,
+    errors,
+    dirty,
+    missingAccount,
+    busy,
+    blocked,
+    revision,
+    conflict,
+    overlaps,
+    reload,
+    reloadVersion,
+    mutation,
+    preview,
+    openPreview,
+    back,
+    save,
+  } = useTaskEditor(task, accounts, timezone, onSaved)
   const [closing, setClosing] = useState(false)
-  const mutation = useMutation()
-  const reload = useMutation()
   const errorSummary = useRef<HTMLDivElement>(null)
-  const dirty = JSON.stringify(form) !== JSON.stringify(original)
+  const progress = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!preview && !mutation.error && !reload.error && !overlaps) return
+    const dialog = progress.current?.closest('dialog')
+    if (dialog) dialog.scrollTop = 0
+    if (preview) progress.current?.focus({ preventScroll: true })
+  }, [preview, mutation.error, reload.error, overlaps])
   useEffect(() => {
     if (Object.keys(errors).length) errorSummary.current?.focus()
   }, [errors])
@@ -66,14 +61,8 @@ export function TaskEditor({
     return () => window.removeEventListener('beforeunload', protect)
   }, [dirty])
   const update = <K extends keyof TaskForm>(key: K, value: TaskForm[K]) => {
-    setForm((previous) => ({ ...previous, [key]: value }))
-    setPreview(false)
+    changeField(key, value)
     setClosing(false)
-    setErrors((previous) => {
-      const next = { ...previous }
-      delete next[key]
-      return next
-    })
   }
   const inputA11y = (key: string) => ({
     id: `task-${key}`,
@@ -84,78 +73,22 @@ export function TaskEditor({
     if (dirty) setClosing(true)
     else onClose()
   }
-  const reloadVersion = () =>
-    void reload.run((signal) => request<Items<Task>>('/tasks', { signal }), {
-      onSuccess: (data) => {
-        const current = data.items.find((item) => item.id === task?.id)
-        if (!current) {
-          setErrors({ form: '此任务已被删除。你的输入仍保留，可复制内容后关闭。' })
-          return
-        }
-        setRevision(current.revision)
-        setConflict(false)
-        setReloaded(true)
-        setPreview(false)
-        mutation.clearError()
-      },
-    })
-  const submit = (event: React.FormEvent) => {
-    event.preventDefault()
-    if (mutation.busy || reload.busy || conflict) return
-    const invalid = validateForm(form)
-    setErrors(invalid)
-    if (Object.keys(invalid).length) {
-      setPreview(false)
-      return
-    }
-    if (!preview) {
-      setPreview(true)
-      return
-    }
-    const draft = toDraft(form)
-    void mutation.run(
-      (signal) =>
-        request<Task>(task ? `/tasks/${endpointId(task.id)}` : '/tasks', {
-          method: task ? 'PATCH' : 'POST',
-          body: task ? { ...draft, revision } : draft,
-          signal,
-        }),
-      {
-        onSuccess: onSaved,
-        onError: (error) => {
-          if (error.status === 409) {
-            setConflict(true)
-            setPreview(false)
-          }
-          if (error.status === 422) {
-            const fields = Object.fromEntries(
-              Object.entries(error.fields).map(([key, message]) => [fieldKey(key), message]),
-            )
-            setErrors(Object.keys(fields).length ? fields : { form: error.message })
-            setPreview(false)
-          }
-        },
-      },
-    )
-  }
   const move = (index: number, direction: number) => {
     const steps = [...form.steps]
     ;[steps[index], steps[index + direction]] = [steps[index + direction], steps[index]]
     update('steps', steps)
   }
-  const selectedAccountMissing =
-    !!form.account_id && !accounts.some((account) => account.id === form.account_id)
   return (
     <Dialog
       title={preview ? '检查并保存任务' : task ? '编辑任务' : '创建新任务'}
       eyebrow={task ? `任务配置 · 版本 ${revision}` : 'TASK BUILDER'}
       wide
       onClose={close}
-      closeDisabled={mutation.busy || reload.busy}
+      closeDisabled={busy}
     >
-      <form onSubmit={submit} noValidate>
+      <form onSubmit={openPreview} noValidate>
         <div className="dialog-body editor-body">
-          <div className="editor-progress">
+          <div className="editor-progress" ref={progress} tabIndex={-1}>
             <span className={!preview ? 'active' : 'complete'}>
               <span>{preview ? <Check size={13} aria-hidden="true" /> : '1'}</span>编排任务
             </span>
@@ -164,19 +97,36 @@ export function TaskEditor({
               <span>2</span>摘要确认
             </span>
           </div>
-          <ErrorNotice error={mutation.error} />
+          <TaskWriteError error={mutation.error} />
+          {!task && mutation.error?.status === 0 && (
+            <Notice tone="warning">
+              创建结果尚未确认。保持内容不变可重试同一次创建。修改内容会发起新的创建，请先核对任务列表。
+            </Notice>
+          )}
           <ErrorNotice error={reload.error} />
           {conflict && (
             <Notice tone="warning">
-              <p>其他操作已更新任务。你的所有输入已保留；重新读取版本后，检查摘要再保存。</p>
+              <p>其他操作已更新任务。请加载最新版本，合并修改后重新预览。</p>
               <Button icon={RefreshCw} busy={reload.busy} onClick={reloadVersion}>
                 重新加载版本，保留我的输入
               </Button>
             </Notice>
           )}
-          {reloaded && (
-            <Notice tone="success">
-              已读取最新版本 {revision}，表单保持你的输入。保存会覆盖此版本的配置，请检查后确认。
+          {overlaps && (
+            <Notice tone={overlaps.length ? 'warning' : 'success'}>
+              {overlaps.length ? (
+                <div role="alert">
+                  <strong>双方的修改有冲突（{overlaps.join('、')}）</strong>
+                  已保留你的输入，并合并版本 {revision} 的其他改动。
+                  {preview
+                    ? '请核对摘要，确认保存将采用这里的设置。'
+                    : '请检查冲突字段并重新预览。'}
+                </div>
+              ) : (
+                <>
+                  已合并版本 {revision} 的改动。{preview ? '请核对后确认保存。' : '请重新预览。'}
+                </>
+              )}
             </Notice>
           )}
           {Object.keys(errors).length > 0 && (
@@ -198,7 +148,7 @@ export function TaskEditor({
           )}
           {preview ? (
             <>
-              <TaskSummary task={toDraft(form)} accounts={accounts} />
+              <TaskSummary task={preview} accounts={accounts} />
               {form.enabled && (
                 <Notice tone="warning">
                   {form.kind === 'sign'
@@ -217,7 +167,7 @@ export function TaskEditor({
               </Notice>
             </>
           ) : (
-            <fieldset className="editor-fields" disabled={mutation.busy}>
+            <fieldset className="editor-fields" disabled={busy}>
               <section className="form-section">
                 <div className="form-section-title">
                   <span>01</span>
@@ -265,9 +215,7 @@ export function TaskEditor({
                       onChange={(event) => update('account_id', event.target.value)}
                     >
                       <option value="">请选择账号</option>
-                      {selectedAccountMissing && (
-                        <option value={form.account_id}>原账号已不可用</option>
-                      )}
+                      {missingAccount && <option value={form.account_id}>原账号已不可用</option>}
                       {accounts.map((account) => (
                         <option key={account.id} value={account.id}>
                           {account.name}
@@ -563,7 +511,7 @@ export function TaskEditor({
                     onClick={() =>
                       update('steps', [
                         ...form.steps,
-                        { id: crypto.randomUUID(), type: 'send', value: '' },
+                        { id: newIdentifier(), type: 'send', value: '' },
                       ])
                     }
                   >
@@ -636,25 +584,13 @@ export function TaskEditor({
             </Notice>
           )}
         </div>
-        <div className="dialog-footer">
-          <Button
-            variant="ghost"
-            icon={preview ? ArrowLeft : undefined}
-            onClick={() => (preview ? setPreview(false) : close())}
-            disabled={mutation.busy}
-          >
-            {preview ? '返回编辑' : '取消'}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            icon={preview ? Save : Eye}
-            busy={mutation.busy}
-            disabled={conflict || reload.busy || !!errors.form || selectedAccountMissing}
-          >
-            {preview ? '确认保存' : '预览任务摘要'}
-          </Button>
-        </div>
+        <TaskEditorActions
+          reviewing={!!preview}
+          busy={busy}
+          blocked={blocked}
+          onBack={preview ? back : close}
+          onSave={save}
+        />
       </form>
     </Dialog>
   )

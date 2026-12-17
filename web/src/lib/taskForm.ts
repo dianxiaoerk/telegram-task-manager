@@ -1,3 +1,4 @@
+import { newIdentifier } from './identifiers'
 import type { Step, Task, TaskDraft, TaskKind } from '../types'
 import { lines } from './format'
 export interface StepInput {
@@ -34,10 +35,10 @@ export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'):
     time: task?.schedule?.time ?? '09:00',
     timezone: task?.schedule?.timezone ?? timezone,
     steps: task?.steps.map((step) => ({
-      id: crypto.randomUUID(),
+      id: newIdentifier(),
       type: step.type,
       value: step.type === 'wait' ? String(step.seconds) : step.text,
-    })) ?? [{ id: crypto.randomUUID(), type: 'send', value: '' }],
+    })) ?? [{ id: newIdentifier(), type: 'send', value: '' }],
     include: task?.match.include.join(String.fromCharCode(10)) ?? '',
     exclude: task?.match.exclude.join(String.fromCharCode(10)) ?? '',
     buttons: task?.match.buttons.join(String.fromCharCode(10)) ?? '',

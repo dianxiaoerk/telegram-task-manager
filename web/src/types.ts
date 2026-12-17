@@ -70,9 +70,17 @@ export interface Action {
   message_id?: number | null
   reason: string
 }
+export interface Retraction {
+  status: 'pending' | 'deleting' | 'failed' | 'done' | 'unknown'
+  due_at: string
+  finished_at: string | null
+  reason: string
+  message_id: number
+}
 export interface RunDetail {
   run: Run
   actions: Action[]
+  retractions: Retraction[]
 }
 export interface RunPreview {
   token: string

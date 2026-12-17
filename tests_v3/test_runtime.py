@@ -152,6 +152,14 @@ class AuthTests(unittest.TestCase):
                 Settings.from_env()
             self.assertEqual(Settings.from_env(demo=True).mode, 'demo')
 
+    def test_workspace_timezone_is_configurable_and_validated(self):
+        from unittest.mock import patch
+        with patch.dict('os.environ', {'TGM_TIMEZONE': 'Pacific/Kiritimati'}, clear=True):
+            self.assertEqual(Settings.from_env(demo=True).timezone, 'Pacific/Kiritimati')
+        with patch.dict('os.environ', {'TGM_TIMEZONE': 'Mars/Nowhere'}, clear=True):
+            with self.assertRaises(ValueError):
+                Settings.from_env(demo=True)
+
     def test_explicit_public_origin_uses_secure_cookie_without_trusting_forwarded_headers(self):
         from types import SimpleNamespace
         from unittest.mock import patch

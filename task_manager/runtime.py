@@ -4,13 +4,12 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import logging
-from pathlib import Path
 
+from .accounts.connections import AccountConnections
 from .auth import Auth
 from .engine import Engine
 from .gateway import FakeGateway, TelethonGateway
-from .models import DomainError
-from .qr import QrManager
+from .accounts.qr import QrManager
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -28,7 +27,7 @@ class Runtime:
         self._lock_file = None
         self._ticker = None
         self._retractor = None
-        self._account_locks = {}
+        self.connections = None
         self._close_task = None
 
     async def start(self):
@@ -44,14 +43,17 @@ class Runtime:
             self._lock_file = None
             raise RuntimeError('该数据目录已有运行实例') from error
         try:
-            self.store = Store(settings.data_dir / 'app.sqlite3')
+            self.store = Store(settings.data_dir / 'app.sqlite3', mode=settings.mode)
             if settings.mode == 'demo' and settings.seed_demo:
                 from .demo import seed
                 seed(self.store)
             if self.gateway is None:
-                self.gateway = FakeGateway() if settings.mode == 'demo' else TelethonGateway(
-                    settings.api_id, settings.api_hash, settings.data_dir / 'sessions')
-            self.engine = Engine(self.store, self.gateway)
+                if settings.mode == 'demo':
+                    self.gateway = FakeGateway(next_message_id=self.store.next_demo_message_id)
+                else:
+                    self.gateway = TelethonGateway(settings.api_id, settings.api_hash, settings.data_dir / 'sessions')
+            self.connections = AccountConnections(self.store, self.gateway, settings.data_dir / 'sessions')
+            self.engine = Engine(self.store, self.gateway, timezone=settings.timezone)
             if hasattr(self.gateway, 'event_handler'):
                 self.gateway.event_handler = self.engine.handle_event
             self.qr = QrManager(self.store, self.gateway, settings.data_dir / 'sessions', mode=settings.mode)
@@ -59,9 +61,10 @@ class Runtime:
             self.qr.owner_valid = self.auth.is_active
             for account in self.store.list_accounts():
                 self.store.set_account_status(account['id'], 'offline')
-            # Connection failures are isolated per account; they never rewrite a snapshot.
+            # Reserve early events durably while the remaining clients connect.
+            await self.engine.start(paused=True)
             await asyncio.gather(*(self.sync_account(a['id']) for a in self.store.list_accounts() if a['enabled']))
-            await self.engine.start()
+            self.engine.resume()
             self._ticker = asyncio.create_task(self._loop(), name='scheduler')
             self._retractor = asyncio.create_task(self._retract_loop(), name='retractions')
         except BaseException:
@@ -69,34 +72,7 @@ class Runtime:
             raise
 
     async def sync_account(self, account_id):
-        lock = self._account_locks.setdefault(account_id, asyncio.Lock())
-        async with lock:
-            account = self.store.get_account(account_id)
-            if not account['enabled']:
-                await self.gateway.disconnect(account_id)
-                self.store.set_account_status(account_id, 'offline')
-                return
-            if self.gateway.is_connected(account_id):
-                self.store.set_account_status(account_id, 'online')
-                return
-            self.store.set_account_status(account_id, 'connecting')
-            try:
-                await asyncio.wait_for(self.gateway.connect(account), timeout=30)
-                current = self.store.get_account(account_id)
-                if not current['enabled'] or current['revision'] != account['revision']:
-                    await self.gateway.disconnect(account_id)
-                    self.store.set_account_status(account_id, 'offline')
-                else:
-                    self.store.set_account_status(account_id, 'online')
-            except asyncio.CancelledError:
-                if asyncio.current_task().cancelling():
-                    raise
-                current = self.store.get_account(account_id)
-                self.store.set_account_status(account_id, 'offline' if not current['enabled'] else 'error')
-            except Exception as error:
-                await self.gateway.disconnect(account_id)
-                self.store.set_account_status(account_id, 'error')
-                log.warning('Account connection stopped: %s', type(error).__name__)
+        await self.connections.sync(account_id)
 
     async def _loop(self):
         try:
@@ -125,6 +101,8 @@ class Runtime:
 
     async def close(self):
         if self._close_task is None:
+            if self.engine:
+                self.engine.stop_accepting()
             self._close_task = asyncio.create_task(self._close_all(), name='runtime-close')
         cancelled = False
         while not self._close_task.done():
@@ -140,11 +118,16 @@ class Runtime:
         background = [task for task in (self._ticker, self._retractor) if task]
         for task in background:
             task.cancel()
+        if self.engine:
+            background.append(asyncio.create_task(self.engine.close(), name='stop-execution'))
         if background:
-            await asyncio.gather(*background, return_exceptions=True)
+            results = await asyncio.gather(*background, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    log.error('Worker close failed: %s', type(result).__name__)
         self._ticker = self._retractor = None
         try:
-            for resource in (self.engine, self.qr, self.gateway):
+            for resource in (self.qr, self.gateway):
                 if resource:
                     try:
                         await resource.close()

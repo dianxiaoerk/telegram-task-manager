@@ -232,6 +232,8 @@ class VirtualClient:
 
     async def get_me(self):
         await asyncio.sleep(0)
+        if self.plan.get('identity_error'):
+            raise OSError('synthetic identity failure')
         return self.user
 
 
@@ -419,6 +421,124 @@ class TelethonGatewayTests(AsyncCase):
         await self.gateway.connect({'id': 'one'})
         return self.harness.clients[-1]
 
+    def live_account(self):
+        path = self.gateway.session_dir / 'qr-virtual1' / 'login.session'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'virtual session')
+        return dict(id='tg_123', mode='live', session_path=str(path))
+
+    async def test_live_connect_verifies_session_owner_before_publication(self):
+        account = self.live_account()
+        await self.gateway.connect(account)
+        self.assertTrue(self.gateway.is_connected('tg_123'))
+        self.assertEqual(self.harness.clients[-1].session.path, Path(account['session_path']))
+        for plan in ({'user': User(456)}, {'user': User('123')}, {'user': User(True)},
+                     {'user': None}, {'identity_error': True}):
+            with self.subTest(plan=plan):
+                self.harness.plans.append(plan)
+                with self.assertRaises(GatewayRejected):
+                    await self.gateway.connect(account)
+                client = self.harness.clients[-1]
+                self.assertFalse(self.gateway.is_connected('tg_123'))
+                self.assertFalse(client.handlers)
+                self.assertEqual((client.disconnects, client.session.closes), (1, 1))
+                with self.assertRaises(GatewayRejected):
+                    await self.gateway.send('tg_123', '777', '禁止发送')
+                self.assertFalse(client.sends)
+
+    async def test_live_or_explicit_session_never_opens_an_unsafe_or_missing_file(self):
+        outside = self.directory / 'outside.session'
+        outside.write_text('untouched')
+        missing = self.gateway.session_dir / 'missing.session'
+        empty = self.live_account()
+        Path(empty['session_path']).write_bytes(b'')
+        accounts = [dict(id='tg_123', mode='live'), dict(id='one', session_path=str(outside)),
+                    dict(id='tg_123', mode='live', session_path=str(missing)), empty]
+        for account in accounts:
+            with self.subTest(account=account), self.assertRaises(GatewayRejected):
+                await self.gateway.connect(account)
+        self.assertFalse(self.harness.clients)
+        self.assertFalse(missing.exists())
+        self.assertEqual(outside.read_text(), 'untouched')
+
+    async def test_live_connect_opens_only_the_restored_local_session(self):
+        account = self.live_account()
+        local = Path(account['session_path'])
+        source = self.directory / 'other' / 'sessions' / 'qr-virtual1' / 'login.session'
+        await self.gateway.connect(dict(account, session_path=str(source)))
+        self.assertEqual(self.harness.clients[-1].session.path, local)
+        self.assertFalse(source.exists())
+
+    async def test_live_session_io_failure_never_constructs_a_client(self):
+        account = self.live_account()
+        with patch.object(Path, 'stat', side_effect=OSError('synthetic access failure')):
+            with self.assertRaises(GatewayRejected):
+                await self.gateway.connect(account)
+        self.assertFalse(self.harness.clients)
+
+    async def test_qr_adoption_checks_live_owner_and_retains_qr_ownership_on_mismatch(self):
+        account = self.live_account()
+        client = self.gateway._new_qr_client(Path(account['session_path']))
+        await client.connect()
+        client.user = User(456)
+        try:
+            with self.assertRaises(GatewayRejected):
+                await self.gateway._adopt_client(account, client, guard=lambda: True)
+            self.assertFalse(self.gateway.is_connected('tg_123'))
+            self.assertTrue(client.is_connected())
+            self.assertFalse(client.handlers)
+        finally:
+            await client.disconnect()
+            client.session.close()
+
+    async def test_invalid_qr_adoption_leaves_existing_connection_intact(self):
+        account = self.live_account()
+        await self.gateway.connect(account)
+        existing = self.harness.clients[-1]
+        incoming = self.gateway._new_qr_client(self.gateway.session_dir / 'qr-new' / 'login.session')
+        await incoming.connect()
+        incoming.plan['identity_error'] = True
+        try:
+            with self.assertRaises(GatewayRejected):
+                await self.gateway._adopt_client(dict(account, session_path=str(incoming.session.path)),
+                                                 incoming, guard=lambda: True)
+            self.assertTrue(self.gateway.is_connected('tg_123'))
+            self.assertEqual(existing.disconnects, 0)
+            self.assertFalse(incoming.handlers)
+            self.assertTrue(incoming.connected)
+        finally:
+            await incoming.disconnect()
+            incoming.session.close()
+
+    async def test_disconnect_during_qr_identity_read_prevents_late_adoption(self):
+        account = self.live_account()
+        client = self.gateway._new_qr_client(Path(account['session_path']))
+        await client.connect()
+        entered = asyncio.Event()
+
+        async def slow_get_me():
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return client.user
+
+        with patch.object(client, 'get_me', slow_get_me):
+            adopting = asyncio.create_task(self.gateway._adopt_client(account, client, guard=lambda: True))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                await asyncio.wait_for(self.gateway.disconnect('tg_123'), 1)
+                with self.assertRaises((asyncio.CancelledError, GatewayRejected)):
+                    await asyncio.wait_for(adopting, 1)
+                self.assertFalse(self.gateway.is_connected('tg_123'))
+                self.assertTrue(client.connected)
+                self.assertFalse(client.handlers)
+            finally:
+                adopting.cancel()
+                await asyncio.gather(adopting, return_exceptions=True)
+                await client.disconnect()
+                client.session.close()
+
     async def test_unauthorized_and_partial_connect_are_closed(self):
         for plan in ({'authorized': False}, {'connect_error': True}, {'handler_error': True}):
             with self.subTest(plan=plan):
@@ -503,8 +623,10 @@ class TelethonGatewayTests(AsyncCase):
         task = asyncio.create_task(self.gateway.send('one', '@bot', 'text'))
         await client.send_started.wait()
         task.cancel()
-        with self.assertRaises(GatewayUncertain):
+        with self.assertRaises(GatewayUncertain) as caught:
             await task
+        self.assertIsInstance(caught.exception.__cause__, asyncio.CancelledError)
+        self.assertGreater(task.cancelling(), 0)
         self.assertEqual(len(client.sends), 1)
 
     async def test_send_returns_id_and_keeps_text_literal(self):
@@ -656,6 +778,24 @@ class TelethonGatewayTests(AsyncCase):
         self.assertEqual(await self.gateway.resolve_target('one', '@channel'), '-10012345')
         self.assertEqual(client.resolves, [('entity', '@channel')])
         self.assertFalse(client.reads or client.sends or client.requests)
+
+    async def test_cache_collision_with_same_bare_id_cannot_redirect_any_action(self):
+        client = await self.connected(entity=User(777), recent=[message()])
+        for target in ('-1000000000777', -777, '778'):
+            for action, args in [('resolve_target', ()), ('find_button_message', ('签到', 501)),
+                                 ('send', ('内容',)), ('click', ('签到', 81)), ('delete', (501,))]:
+                with self.subTest(target=target, action=action), self.assertRaises(GatewayRejected):
+                    await getattr(self.gateway, action)('one', target, *args)
+        self.assertFalse(client.reads or client.sends or client.requests or client.deletes)
+
+    async def test_correct_marked_channel_id_remains_usable(self):
+        channel = -1000000000777
+        client = await self.connected(entity=Peer(channel), message=message(chat_id=channel))
+        self.assertEqual(await self.gateway.resolve_target('one', str(channel)), str(channel))
+        await self.gateway.send('one', channel, '内容')
+        await self.gateway.click('one', str(channel), '签到', 81)
+        await self.gateway.delete('one', str(channel), 501)
+        self.assertEqual((len(client.sends), len(client.requests), len(client.deletes)), (1, 1, 1))
 
     async def test_resolve_target_rechecks_lease(self):
         gate = asyncio.Event()

@@ -1,7 +1,7 @@
 import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
-import { kindLabel, stepLabel } from '../lib/format'
-import type { Account, TaskDraft } from '../types'
-import { Badge, Icon } from './ui'
+import { kindLabel, stepLabel } from '../../lib/format'
+import type { Account, TaskDraft } from '../../types'
+import { Badge, Icon } from '../../components/ui'
 export function TaskSummary({ task, accounts }: { task: TaskDraft; accounts: Account[] }) {
   const account = accounts.find((item) => item.id === task.account_id)
   return (

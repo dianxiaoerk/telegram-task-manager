@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import os
 import urllib.error
 import urllib.parse
@@ -16,11 +17,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .backup import verify_snapshot
+from .backup import MANIFEST_NAME, load_verified_snapshot
 
 
 class R2Error(ValueError):
     """R2 configuration or upload failure without secret material."""
+
+
+def _upload_error(status: int) -> R2Error:
+    message = f'R2 上传失败，HTTP 状态 {status}'
+    if status in (409, 412):
+        message += '：对象已存在或写入冲突，未覆盖。请核对已有备份或改用新前缀'
+    return R2Error(message)
 
 
 def _hmac(key: bytes, value: str) -> bytes:
@@ -95,6 +103,7 @@ class R2Client:
         headers = {
             'content-type': 'application/octet-stream',
             'host': host,
+            'if-none-match': '*',
             'x-amz-content-sha256': payload_hash,
             'x-amz-date': timestamp,
         }
@@ -125,34 +134,31 @@ class R2Client:
                 if status is None:
                     status = response.getcode()
                 if not 200 <= status < 300:
-                    raise R2Error(f'R2 上传失败，HTTP 状态 {status}')
-        except R2Error:
-            raise
-        except (OSError, urllib.error.URLError, urllib.error.HTTPError) as error:
-            raise R2Error('R2 上传失败，请检查网络和配置') from error
+                    raise _upload_error(status)
+        except urllib.error.HTTPError as error:
+            error.close()
+            raise _upload_error(error.code) from None
+        except (OSError, http.client.HTTPException):
+            raise R2Error('R2 上传结果未确认，请检查网络和已有备份') from None
 
     def upload_snapshot(self, snapshot_dir: str | Path) -> dict:
         """Verify and upload all snapshot files, returning a redacted summary."""
-        snapshot = Path(snapshot_dir).expanduser().resolve()
-        manifest = verify_snapshot(snapshot)
-        try:
-            manifest_bytes = (snapshot / 'manifest.json').read_bytes()
-        except OSError as error:
-            raise R2Error('无法读取快照清单') from error
-        snapshot_tag = hashlib.sha256(manifest_bytes).hexdigest()[:20]
+        snapshot = load_verified_snapshot(snapshot_dir)
+        snapshot_tag = hashlib.sha256(snapshot.manifest_bytes).hexdigest()[:20]
         snapshot_prefix = '/'.join(part for part in (self.config.prefix, f'snapshot-{snapshot_tag}') if part)
-        entries = sorted(manifest['files'], key=lambda item: item['path'])
         uploaded = []
-        for entry in entries + [{'path': 'manifest.json'}]:
-            relative = Path(entry['path'])
-            path = snapshot / relative
-            try:
-                payload = path.read_bytes()
-            except OSError as error:
-                raise R2Error('无法读取待上传的快照文件') from error
-            key = '/'.join(part for part in (snapshot_prefix, relative.as_posix()) if part)
+
+        def put(name: str, payload: bytes):
+            key = f'{snapshot_prefix}/{name}'
             self._request(key, payload, self.clock())
             uploaded.append({'key': key, 'size': len(payload)})
+
+        for entry in sorted(snapshot.manifest['files'], key=lambda item: item['path']):
+            put(entry['path'], snapshot.read_payload(entry))
+        # A file may have changed after its own PUT. Publish only a complete,
+        # unchanged snapshot, using the exact bytes that named this prefix.
+        snapshot.check_files()
+        put(MANIFEST_NAME, snapshot.checked_manifest())
         return {'bucket': self.config.bucket, 'prefix': snapshot_prefix, 'uploaded': uploaded}
 
 

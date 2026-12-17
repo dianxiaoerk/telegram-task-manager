@@ -43,6 +43,107 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         await self.client.post('/api/auth/demo')
         self.assertEqual((await self.client.post('/api/accounts/demo', json={'name': '不应创建'})).status, 403)
 
+    async def test_creation_key_retries_one_operation_and_rejects_another_payload(self):
+        data = dict(name='一次创建', kind='sign', account_id=self.account['id'], target='@example_bot',
+                    steps=[{'type': 'send', 'text': '/start'}])
+        headers = {**self.headers, 'Idempotency-Key': 'request_001'}
+        results = await asyncio.gather(*(self.client.post('/api/tasks', json=body, headers=headers)
+                                        for body in (data, dict(reversed(list(data.items()))))))
+        self.assertEqual([response.status for response in results], [201, 201])
+        self.assertEqual((await results[0].json())['id'], (await results[1].json())['id'])
+        conflict = await self.client.post('/api/tasks', json={**data, 'name': '改名'}, headers=headers)
+        self.assertEqual(conflict.status, 409)
+        self.assertEqual((await conflict.json())['error']['code'], 'idempotency_mismatch')
+        invalid = await self.client.post('/api/tasks', json=data, headers={**headers, 'Idempotency-Key': 'bad'})
+        self.assertEqual(invalid.status, 422)
+        self.assertEqual(len(self.rt.store.list_tasks()), 1)
+
+    async def test_unchanged_patch_does_not_cancel_a_waiting_run(self):
+        task = await self.task(steps=[{'type': 'wait', 'seconds': .1}, {'type': 'send', 'text': '/ok'}])
+        run = await self.rt.engine.enqueue(task['id'], 1, 'keep-running', 'manual')
+        for entity, item in [('tasks', task), ('accounts', self.account)]:
+            response = await self.client.patch(f"/api/{entity}/{item['id']}",
+                                               json={'revision': 1, 'enabled': True}, headers=self.headers)
+            self.assertEqual(response.status, 200)
+            self.assertEqual((await response.json())['revision'], 1)
+        async with asyncio.timeout(2):
+            while self.rt.store.get_run(run['id'])['status'] in {'queued', 'running'}:
+                await asyncio.sleep(.01)
+        self.assertEqual(self.rt.store.get_run(run['id'])['status'], 'submitted')
+        self.assertEqual(len(self.rt.gateway.calls), 1)
+
+    async def test_old_account_change_cannot_disconnect_a_later_login(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def invalidate(**kwargs):
+            entered.set()
+            await release.wait()
+
+        account_id = self.account['id']
+        with patch.object(self.rt.engine, 'invalidate', side_effect=invalidate):
+            pending = asyncio.create_task(self.client.patch('/api/accounts/' + account_id,
+                json={'revision': 1, 'enabled': False}, headers=self.headers))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                self.rt.store.delete_account(account_id, 2)
+                replacement = self.rt.store.create_account('重新登录', account_id=account_id)
+                await self.rt.gateway.connect(replacement)
+                self.rt.store.set_account_status(account_id, 'online')
+                generation = self.rt.gateway.generation(account_id)
+            finally:
+                release.set()
+                response = await pending
+        self.assertEqual(response.status, 409)
+        self.assertEqual(self.rt.gateway.generation(account_id), generation)
+        self.assertTrue(self.rt.gateway.is_connected(account_id))
+        self.assertTrue(self.rt.store.get_account(account_id)['enabled'])
+
+    async def test_preview_must_be_repeated_after_account_reconnect(self):
+        task = await self.task()
+        path = f"/api/tasks/{task['id']}"
+        preview = await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)
+        token = (await preview.json())['token']
+        await self.rt.gateway.disconnect(self.account['id'])
+        await self.rt.sync_account(self.account['id'])
+        result = await self.client.post(path + '/run', json={'revision': 1, 'token': token}, headers=self.headers)
+        self.assertEqual(result.status, 409)
+        self.assertEqual(self.rt.store.list_runs(), [])
+
+    async def test_projection_skips_reserved_day_even_after_later_run(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        zone = 'Asia/Shanghai' if now.hour < 14 else 'America/New_York'
+        from zoneinfo import ZoneInfo
+        day = now.astimezone(ZoneInfo(zone)).date()
+        task = await self.task(schedule={'time': '23:59', 'timezone': zone})
+        run, _ = self.rt.store.reserve_run(task['id'], 1, f"sign:{task['id']}:{day}", 'manual')
+        self.rt.store.set_run_status(run['id'], 'cancelled')
+        self.rt.store.reserve_run(task['id'], 1, 'another', 'manual')
+        for endpoint, key in [('/api/tasks', 'items'), ('/api/overview', 'upcoming')]:
+            result = (await (await self.client.get(endpoint)).json())[key]
+            next_date = datetime.fromisoformat(result[0]['next_run_at']).astimezone(ZoneInfo(zone)).date()
+            self.assertEqual(next_date, day + timedelta(days=1))
+
+    async def test_valid_large_task_can_be_submitted(self):
+        task = await self.task(steps=[{'type': 'send', 'text': '字' * 4096}] * 20)
+        self.assertEqual(len(task['steps']), 20)
+
+    async def test_run_exposes_only_its_own_retraction_without_private_event(self):
+        task = await self.task(kind='reply', steps=[], reply={'text': '回复', 'daily_limit': 1, 'retract_after': 60})
+        run, = await self.rt.engine.handle_event(self.account['id'], dict(
+            target=task['target'], message_id=92, text='不应出现在详情', buttons=[]))
+        async with asyncio.timeout(2):
+            while self.rt.store.get_run(run['id'])['status'] in {'queued', 'running'}:
+                await asyncio.sleep(.01)
+        self.rt.store.add_retraction(self.account['id'], '333', 1, '2100-01-01T00:00:00Z')
+        result = await self.client.get(f"/api/runs/{run['id']}")
+        detail = await result.json()
+        self.assertNotIn('不应出现在详情', await result.text())
+        item, = detail['retractions']
+        self.assertEqual(item['message_id'], detail['actions'][0]['message_id'])
+        self.assertEqual(item['status'], 'pending')
+        self.assertEqual(set(item), {'status', 'reason', 'message_id', 'due_at', 'finished_at'})
+
     async def test_cross_origin_demo_login_and_write_are_blocked(self):
         self.assertEqual((await self.client.post('/api/auth/demo', headers={'Origin': 'https://attacker.invalid'})).status, 403)
         response = await self.client.post('/api/accounts/demo', json={'name': '不应创建'},
@@ -154,6 +255,45 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deleting_live_account_disconnects_and_removes_local_session(self):
+        from task_manager.gateway import FakeGateway
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = Settings(mode='live', data_dir=root, seed_demo=False,
+                                admin_password='long-synthetic-test-password')
+            gateway = FakeGateway()
+            client = TestClient(TestServer(create_app(settings, gateway=gateway)))
+            await client.start_server()
+            try:
+                login = await client.post('/api/auth/login', json={
+                    'username': 'admin', 'password': settings.admin_password,
+                })
+                csrf = (await login.json())['csrf_token']
+                session = root / 'sessions' / 'qr-test' / 'login.session'
+                session.parent.mkdir(parents=True)
+                session.write_bytes(b'authorized session')
+                sidecar = Path(str(session) + '-wal')
+                sidecar.write_bytes(b'pending session data')
+                account = client.app[RUNTIME].store.create_account(
+                    '本地会话账号', mode='live', account_id='tg_123', session_path=str(session),
+                )
+                await gateway.connect(account)
+                client.app[RUNTIME].store.set_account_status(account['id'], 'online')
+
+                response = await client.delete(
+                    '/api/accounts/' + account['id'],
+                    json={'revision': account['revision']},
+                    headers={'X-CSRF-Token': csrf},
+                )
+                self.assertEqual(response.status, 200, await response.text())
+                self.assertFalse(session.exists())
+                self.assertFalse(sidecar.exists())
+                self.assertFalse(session.parent.exists())
+                self.assertFalse(gateway.is_connected(account['id']))
+                self.assertEqual(client.app[RUNTIME].store.list_accounts(), [])
+            finally:
+                await client.close()
+
     async def test_live_login_logout_and_demo_routes_disabled(self):
         from task_manager.gateway import FakeGateway
         with tempfile.TemporaryDirectory() as directory:

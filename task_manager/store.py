@@ -15,80 +15,17 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import RLock
 
+from .database import SCHEMA_VERSION, bind_mode, initialize_database
 from .models import (
     DomainError, STEP_TYPES, TASK_FIELDS, _integer, _invalid, _object, _string,
     _target, new_id, utcnow, validate_task,
 )
 
-SCHEMA_VERSION = 1
 RUN_STATUSES = frozenset({'queued', 'running', 'submitted', 'succeeded', 'failed', 'cancelled', 'unknown'})
 TERMINAL = RUN_STATUSES - {'queued', 'running'}
 ACTION_STATUSES = frozenset({'sending', 'submitted', 'succeeded', 'failed', 'cancelled', 'unknown'})
 RETRACTION_STATUSES = frozenset({'pending', 'deleting', 'failed', 'done', 'unknown'})
 ACCOUNT_STATUSES = frozenset({'online', 'offline', 'connecting', 'error'})
-
-_SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS schema_version (
-        id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL
-    )""",
-    """CREATE TABLE IF NOT EXISTS accounts (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL,
-        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-        status TEXT NOT NULL CHECK (status IN ('online', 'offline', 'connecting', 'error')),
-        revision INTEGER NOT NULL CHECK (revision > 0),
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-        mode TEXT NOT NULL CHECK (mode IN ('demo', 'live')), session_path TEXT
-    )""",
-    """CREATE TABLE IF NOT EXISTS tasks (
-        id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
-        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)), config TEXT NOT NULL,
-        revision INTEGER NOT NULL CHECK (revision > 0),
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    )""",
-    """CREATE TABLE IF NOT EXISTS runs (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-        task_id TEXT NOT NULL, task_name TEXT NOT NULL,
-        account_id TEXT NOT NULL, account_name TEXT NOT NULL,
-        target TEXT NOT NULL, kind TEXT NOT NULL,
-        trigger TEXT NOT NULL CHECK (trigger IN ('manual', 'schedule', 'event')),
-        status TEXT NOT NULL CHECK (status IN
-            ('queued', 'running', 'submitted', 'succeeded', 'failed', 'cancelled', 'unknown')),
-        reason TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
-        task_revision INTEGER NOT NULL, account_revision INTEGER NOT NULL,
-        snapshot TEXT NOT NULL, event TEXT, dedup_key TEXT NOT NULL UNIQUE
-    )""",
-    """CREATE TABLE IF NOT EXISTS events (
-        account_id TEXT NOT NULL, target TEXT NOT NULL, message_id INTEGER NOT NULL,
-        task_id TEXT NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE RESTRICT,
-        PRIMARY KEY (account_id, target, message_id, task_id)
-    )""",
-    """CREATE TABLE IF NOT EXISTS actions (
-        id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE RESTRICT,
-        step_index INTEGER NOT NULL CHECK (step_index >= 0),
-        type TEXT NOT NULL CHECK (type IN ('send', 'wait', 'click')),
-        status TEXT NOT NULL CHECK (status IN
-            ('sending', 'submitted', 'succeeded', 'failed', 'cancelled', 'unknown')),
-        created_at TEXT NOT NULL, finished_at TEXT, message_id INTEGER, reason TEXT NOT NULL,
-        UNIQUE (run_id, step_index)
-    )""",
-    """CREATE TABLE IF NOT EXISTS quotas (
-        dedup_key TEXT PRIMARY KEY, task_id TEXT NOT NULL, account_id TEXT NOT NULL,
-        day TEXT NOT NULL, created_at TEXT NOT NULL
-    )""",
-    """CREATE TABLE IF NOT EXISTS retractions (
-        id TEXT PRIMARY KEY, account_id TEXT NOT NULL, target TEXT NOT NULL,
-        message_id INTEGER NOT NULL CHECK (message_id > 0), due_at TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('pending', 'deleting', 'failed', 'done', 'unknown')),
-        reason TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT,
-        UNIQUE (account_id, target, message_id)
-    )""",
-    'CREATE INDEX IF NOT EXISTS tasks_account ON tasks(account_id)',
-    'CREATE INDEX IF NOT EXISTS runs_task_sequence ON runs(task_id, sequence)',
-    'CREATE INDEX IF NOT EXISTS runs_status_sequence ON runs(status, sequence)',
-    'CREATE INDEX IF NOT EXISTS quotas_scope ON quotas(task_id, account_id, day)',
-    'CREATE INDEX IF NOT EXISTS retractions_due ON retractions(status, due_at)',
-)
-
 
 def _json(value, field: str) -> str:
     try:
@@ -126,27 +63,24 @@ def _not_found(label: str):
 class Store:
     schema_version = SCHEMA_VERSION
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, mode: str | None = None):
         self.path = path
+        fresh = str(path) == ':memory:' or not Path(path).exists()
+        if not fresh and Path(path).stat().st_size == 0:
+            _conflict('数据库为空，请从完整快照恢复，不能覆盖已有数据库')
         self._lock = RLock()
         self._closed = False
         self._conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False, timeout=5)
         self._conn.row_factory = sqlite3.Row
         try:
             self._conn.execute('PRAGMA foreign_keys = ON')
-            self._conn.execute('PRAGMA journal_mode = WAL')
             self._conn.execute('PRAGMA synchronous = FULL')
             with self._transaction(write=True) as conn:
-                version = conn.execute('PRAGMA user_version').fetchone()[0]
-                if version not in (0, SCHEMA_VERSION):
-                    _conflict('数据库版本不受支持，请使用匹配的程序版本')
-                for statement in _SCHEMA:
-                    conn.execute(statement)
-                recorded = conn.execute('SELECT version FROM schema_version WHERE id = 1').fetchone()
-                if recorded is not None and recorded['version'] != SCHEMA_VERSION:
-                    _conflict('数据库版本记录不一致')
-                conn.execute('INSERT OR IGNORE INTO schema_version(id, version) VALUES (1, ?)', (SCHEMA_VERSION,))
-                conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+                try:
+                    initialize_database(conn, fresh=fresh, mode=mode)
+                except ValueError as error:
+                    _conflict(str(error))
+            self._conn.execute('PRAGMA journal_mode = WAL')
         except BaseException:
             self._conn.close()
             self._closed = True
@@ -239,13 +173,29 @@ class Store:
             session_path = _string(session_path, 'session_path')
         now = utcnow()
         with self._transaction(write=True) as conn:
+            try:
+                bind_mode(conn, mode)
+            except ValueError as error:
+                _conflict(str(error))
             if conn.execute('SELECT 1 FROM accounts WHERE id = ?', (account_id,)).fetchone():
                 _conflict('账号 ID 已存在')
+            # An old browser request must never target a later login of this Telegram ID.
+            row = conn.execute("""INSERT INTO account_revisions VALUES (?, 1)
+                ON CONFLICT(id) DO UPDATE SET revision = revision + 1 RETURNING revision""",
+                               (account_id,)).fetchone()
             conn.execute(
-                "INSERT INTO accounts VALUES (?, ?, ?, 1, 'offline', 1, ?, ?, ?, ?)",
-                (account_id, name, username, now, now, mode, session_path),
+                "INSERT INTO accounts VALUES (?, ?, ?, 1, 'offline', ?, ?, ?, ?, ?)",
+                (account_id, name, username, row[0], now, now, mode, session_path),
             )
             return self._account(conn, account_id)
+
+    def next_demo_message_id(self) -> int:
+        with self._transaction(write=True) as conn:
+            row = conn.execute("""UPDATE workspace SET last_demo_message = last_demo_message + 1
+                                  WHERE mode = 'demo' RETURNING last_demo_message""").fetchone()
+            if row is None:
+                _conflict('只有演示工作区可以生成虚拟消息')
+            return row[0]
 
     def list_accounts(self) -> list[dict]:
         with self._transaction() as conn:
@@ -273,6 +223,7 @@ class Store:
                 return account
             conn.execute('UPDATE accounts SET name = ?, enabled = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
                          (clean.get('name', account['name']), int(clean.get('enabled', account['enabled'])), utcnow(), id))
+            conn.execute('UPDATE account_revisions SET revision = ? WHERE id = ?', (revision + 1, id))
             return self._account(conn, id)
 
     def set_account_status(self, id, status: str) -> dict:
@@ -286,22 +237,62 @@ class Store:
         revision = _integer(revision, 'revision', 1)
         with self._transaction(write=True) as conn:
             self._check_revision(self._account(conn, id), revision)
-            if conn.execute('SELECT 1 FROM tasks WHERE account_id = ? LIMIT 1', (id,)).fetchone():
-                _conflict('账号仍有关联任务，请先处理这些任务')
-            if conn.execute(
-                "SELECT 1 FROM retractions WHERE account_id = ? AND status != 'done' LIMIT 1", (id,)
-            ).fetchone():
-                _conflict('账号仍有未完成或结果未知的撤回义务')
+            self._check_account_deletable(conn, id)
             conn.execute('DELETE FROM accounts WHERE id = ?', (id,))
 
-    def create_task(self, payload: dict) -> dict:
+    def assert_account_deletable(self, id, revision: int):
+        """Preflight a destructive account operation before disconnecting it."""
+        revision = _integer(revision, 'revision', 1)
+        with self._transaction() as conn:
+            self._check_revision(self._account(conn, id), revision)
+            self._check_account_deletable(conn, id)
+
+    @staticmethod
+    def _check_account_deletable(conn, id):
+        if conn.execute('SELECT 1 FROM tasks WHERE account_id = ? LIMIT 1', (id,)).fetchone():
+            _conflict('账号仍有关联任务，请先处理这些任务')
+        if conn.execute("""SELECT 1 FROM runs r WHERE r.account_id = ? AND (
+                r.status IN ('queued', 'running') OR EXISTS (
+                    SELECT 1 FROM actions a WHERE a.run_id = r.id AND a.status = 'sending'))
+                LIMIT 1""", (id,)).fetchone():
+            _conflict('账号仍有正在执行或保存结果的动作，请稍后再删除')
+        if conn.execute(
+            "SELECT 1 FROM retractions WHERE account_id = ? AND status != 'done' LIMIT 1", (id,)
+        ).fetchone():
+            _conflict('账号仍有未完成或结果未知的撤回义务')
+
+    @classmethod
+    def _created_task(cls, conn, request):
+        key, fingerprint = request
+        prior = conn.execute('SELECT task_id, fingerprint FROM task_creations WHERE request_key = ?',
+                             (key,)).fetchone()
+        if prior is None:
+            return None
+        if prior['fingerprint'] != fingerprint:
+            raise DomainError('idempotency_mismatch', '此创建请求已用于其他内容，请重新预览', 409)
+        row = conn.execute('SELECT * FROM tasks WHERE id = ?', (prior['task_id'],)).fetchone()
+        if row is None:
+            raise DomainError('task_deleted', '该请求创建的任务已被删除，请核对后重新创建', 410)
+        return cls._task_row(row)
+
+    def created_task(self, request) -> dict | None:
+        with self._transaction() as conn:
+            return self._created_task(conn, request)
+
+    def create_task(self, payload: dict, *, request: tuple[str, str] | None = None) -> dict:
         draft = validate_task(payload)
         id, now = new_id(), utcnow()
         with self._transaction(write=True) as conn:
+            if request:
+                existing = self._created_task(conn, request)
+                if existing:
+                    return existing
             if conn.execute('SELECT 1 FROM accounts WHERE id = ?', (draft['account_id'],)).fetchone() is None:
                 _invalid('account_id', '引用的账号不存在')
             conn.execute('INSERT INTO tasks VALUES (?, ?, ?, ?, 1, ?, ?)',
                          (id, draft['account_id'], int(draft['enabled']), _json(draft, 'task'), now, now))
+            if request:
+                conn.execute('INSERT INTO task_creations VALUES (?, ?, ?)', (*request, id))
             return self._task(conn, id)
 
     def list_tasks(self) -> list[dict]:
@@ -336,7 +327,8 @@ class Store:
             self._check_revision(self._task(conn, id), revision)
             conn.execute('DELETE FROM tasks WHERE id = ?', (id,))
 
-    def reserve_run(self, task_id, task_revision: int, key: str, trigger: str, event: dict | None = None) -> tuple[dict, bool]:
+    def reserve_run(self, task_id, task_revision: int, key: str, trigger: str, event: dict | None = None,
+                    *, queue_full=False) -> tuple[dict, bool]:
         task_id = _string(task_id, 'task_id')
         task_revision = _integer(task_revision, 'task_revision', 1)
         key = _string(key, 'key')
@@ -372,6 +364,8 @@ class Store:
                 raise DomainError('task_disabled', '任务已停用', 409)
             if not account['enabled']:
                 raise DomainError('account_disabled', '账号已停用', 409)
+            if queue_full and trigger != 'event':
+                raise DomainError('queue_full', '执行队列已满，请稍后重试', 429)
             id = new_id()
             draft = {field: task[field] for field in TASK_FIELDS}
             conn.execute(
@@ -384,11 +378,44 @@ class Store:
             if trigger == 'event':
                 conn.execute('INSERT INTO events VALUES (?, ?, ?, ?, ?)',
                              (account['id'], event_target, event_message_id, task_id, id))
+                if queue_full:
+                    conn.execute("""UPDATE runs SET status='cancelled', reason=?, finished_at=?
+                                    WHERE id = ?""", ('执行队列已满，未提交动作', utcnow(), id))
             return self._run(conn, id), True
 
     def get_run(self, id) -> dict:
         with self._transaction() as conn:
             return self._run(conn, id)
+
+    def update_pending_event(self, id, event: dict) -> bool:
+        """Persist the newest source message used by queued or running work."""
+        if not isinstance(event, dict):
+            _invalid('event', '必须是对象')
+        message_id = _integer(event.get('message_id'), 'event.message_id', 1)
+        event_json = _json(event, 'event')
+        with self._transaction(write=True) as conn:
+            run = self._run(conn, id)
+            if run['status'] not in {'queued', 'running'} or run['event'] is None:
+                return False
+            previous = run['event']
+            previous_target = str(previous.get('target', run['target'])).casefold()
+            updated_target = str(event.get('target', run['target'])).casefold()
+            if (previous['message_id'] != message_id or previous_target != updated_target):
+                _conflict('更新事件必须属于同一条消息与对话')
+            conn.execute('UPDATE runs SET event = ? WHERE id = ? AND status IN (?, ?)',
+                         (event_json, id, 'queued', 'running'))
+            return True
+
+    def reserved_sign_keys(self, keys) -> set[str]:
+        keys = list(keys)
+        reserved = set()
+        with self._transaction() as conn:
+            for start in range(0, len(keys), 500):
+                batch = keys[start:start + 500]
+                placeholders = ','.join('?' for _ in batch)
+                rows = conn.execute(f'SELECT dedup_key FROM runs WHERE dedup_key IN ({placeholders})', batch)
+                reserved.update(row[0] for row in rows)
+        return reserved
 
     def latest_runs_by_task(self) -> dict[str, dict]:
         """Return each task's latest Run by sequence; omit tasks without runs."""
@@ -535,6 +562,16 @@ class Store:
             self._run(conn, run_id)
             return [dict(row) for row in conn.execute('SELECT * FROM actions WHERE run_id = ? ORDER BY step_index', (run_id,)).fetchall()]
 
+    def run_retractions(self, run_id) -> list[dict]:
+        with self._transaction() as conn:
+            rows = conn.execute("""SELECT w.status, w.reason, w.message_id, w.due_at, w.finished_at
+                FROM runs r JOIN actions a ON a.run_id = r.id
+                JOIN retractions w ON w.account_id = r.account_id AND w.target = r.target
+                    AND w.message_id = a.message_id
+                WHERE r.id = ? AND r.kind = 'reply' AND a.type = 'send'
+                ORDER BY a.step_index""", (run_id,))
+            return [dict(row) for row in rows]
+
     def recover_runs(self) -> dict:
         with self._transaction(write=True) as conn:
             now = utcnow()
@@ -605,6 +642,15 @@ class Store:
                 "SELECT * FROM retractions WHERE status IN ('pending', 'failed') AND due_at <= ? ORDER BY due_at, id",
                 (now,),
             ).fetchall()]
+
+    def claim_retraction(self, id) -> bool:
+        """A stale scan must not reclaim a completed or in-flight deletion."""
+        with self._transaction(write=True) as conn:
+            result = conn.execute("""UPDATE retractions SET status='deleting', reason='', finished_at=NULL
+                WHERE id=? AND status IN ('pending', 'failed') AND due_at <= ?
+                  AND EXISTS (SELECT 1 FROM accounts WHERE id=retractions.account_id AND enabled=1)""",
+                                  (id, utcnow()))
+            return result.rowcount == 1
 
     def finish_retraction(self, id, status, reason='') -> dict:
         status = _choice(status, 'status', RETRACTION_STATUSES)

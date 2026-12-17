@@ -1,0 +1,143 @@
+"""Task configuration, manual confirmation and message simulation routes."""
+from datetime import datetime, timedelta, timezone
+import secrets
+import time
+
+from aiohttp import web
+
+from ..http_support import RUNTIME, SESSION, body, exact, revision
+from ..models import DomainError, TASK_FIELDS, match_message
+from ..runs.views import run_view
+from .configuration import create_task, update_task
+from .views import task_view, task_views
+
+
+async def tasks(request):
+    rt = request.app[RUNTIME]
+    if request.method == 'POST':
+        task = await create_task(rt, await body(request), request.headers.getall('Idempotency-Key', []),
+                                 lambda: rt.auth.require(request))
+        return web.json_response(task_view(rt, task), status=201)
+    return web.json_response({'items': task_views(rt)})
+
+
+async def change_task(request):
+    rt = request.app[RUNTIME]
+    task_id = request.match_info['id']
+    data = await body(request)
+    rev = revision(data)
+    if request.method == 'DELETE':
+        exact(data, {'revision'})
+        rt.store.delete_task(task_id, rev)
+        await rt.engine.invalidate(task_id=task_id)
+        return web.json_response({'ok': True})
+    patch = {k: v for k, v in data.items() if k != 'revision'}
+    exact(patch, TASK_FIELDS)
+    result = await update_task(rt, task_id, rev, patch, lambda: rt.auth.require(request))
+    return web.json_response(task_view(rt, result))
+
+
+async def preview(request):
+    rt = request.app[RUNTIME]
+    data = await body(request)
+    exact(data, {'revision'})
+    task = rt.store.get_task(request.match_info['id'])
+    if revision(data) != task['revision']:
+        raise DomainError('revision_conflict', '任务已更新，请刷新后重新确认', 409)
+    if task['kind'] != 'sign':
+        raise DomainError('event_required', '监听和回复任务由匹配消息触发，可先使用匹配试算', 409)
+    if not task['enabled']:
+        raise DomainError('task_disabled', '请先启用任务，再确认执行', 409)
+    account = rt.store.get_account(task['account_id'])
+    if not account['enabled'] or not rt.gateway.is_connected(task['account_id']):
+        raise DomainError('account_offline', '账号离线，请先连接', 409)
+    now = time.monotonic()
+    for token, record in list(rt.previews.items()):
+        if record['expires'] <= now:
+            rt.previews.pop(token, None)
+    if len(rt.previews) >= 1024:
+        raise DomainError('confirmation_limit', '待确认操作过多，请稍后重试', 429)
+    token = secrets.token_urlsafe(32)
+    rt.previews[token] = dict(owner=request[SESSION]['id'], task_id=task['id'], revision=task['revision'],
+                              account_id=account['id'], account_revision=account['revision'],
+                              generation=rt.gateway.generation(account['id']), expires=now + 300, run_id=None)
+    warnings = ['执行将使用已保存的动作配置。']
+    if rt.settings.mode == 'demo':
+        warnings = ['演示环境：只调用虚拟客户端，不发送真实 Telegram 消息。']
+    if task.get('schedule'):
+        warnings.append('有每日计划的任务，当天手动与定时共用一次执行预留，不会重复发送。')
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    return web.json_response(dict(token=token, expires_at=expires, task=task_view(rt, task), warnings=warnings))
+
+
+async def run_task(request):
+    rt = request.app[RUNTIME]
+    data = await body(request)
+    exact(data, {'revision', 'token'})
+    token = data.get('token')
+    if not isinstance(token, str):
+        raise DomainError('confirmation_required', '请先预览并确认执行', 422)
+    record = rt.previews.get(token)
+    if not record or record['owner'] != request[SESSION]['id'] or record['expires'] <= time.monotonic():
+        raise DomainError('confirmation_expired', '确认已失效，请重新预览', 409)
+    if record['task_id'] != request.match_info['id'] or revision(data) != record['revision']:
+        raise DomainError('confirmation_mismatch', '确认不属于当前任务版本', 409)
+    if record['run_id']:
+        run = rt.store.get_run(record['run_id'])
+    else:
+        task = rt.store.get_task(record['task_id'])
+        if task['revision'] != record['revision']:
+            raise DomainError('revision_conflict', '任务已更新，请刷新后重新确认', 409)
+        account = rt.store.get_account(record['account_id'])
+        if (account['revision'] != record['account_revision'] or not account['enabled']
+                or rt.gateway.generation(account['id']) != record['generation']):
+            raise DomainError('confirmation_expired', '账号设置或连接已变化，请重新预览', 409)
+        run = await rt.engine.enqueue(record['task_id'], record['revision'], 'manual:' + token, 'manual')
+        record['run_id'] = run['id']
+    return web.json_response({'run': run_view(run)})
+
+
+def event_body(data):
+    text, buttons = data.get('text', ''), data.get('buttons', [])
+    if not isinstance(text, str) or len(text) > 4096 or not isinstance(buttons, list) or len(buttons) > 30:
+        raise DomainError('invalid_message', '消息正文或按钮列表无效', 422)
+    if any(not isinstance(b, str) or len(b) > 120 for b in buttons):
+        raise DomainError('invalid_buttons', '按钮文字最多 120 字', 422)
+    sender = data.get('sender')
+    if sender is not None and (not isinstance(sender, str) or len(sender) > 80):
+        raise DomainError('invalid_sender', '发送者标识无效', 422)
+    return text, buttons, sender
+
+
+async def simulate(request):
+    rt = request.app[RUNTIME]
+    data = await body(request)
+    exact(data, {'text', 'buttons', 'sender'})
+    task = rt.store.get_task(request.match_info['id'])
+    return web.json_response(match_message(task, *event_body(data)))
+
+
+async def demo_event(request):
+    rt = request.app[RUNTIME]
+    if rt.settings.mode != 'demo':
+        raise DomainError('demo_unavailable', '正式环境不可发送模拟事件', 404)
+    data = await body(request)
+    exact(data, {'task_id', 'text', 'buttons', 'sender', 'message_id'})
+    task = rt.store.get_task(data.get('task_id'))
+    text, buttons, sender = event_body(data)
+    message_id = data.get('message_id', secrets.randbelow(2 ** 30) + 1)
+    if type(message_id) is not int or message_id <= 0:
+        raise DomainError('invalid_message_id', '消息标识应为正整数', 422)
+    result = match_message(task, text, buttons, sender)
+    runs = await rt.engine.handle_event(task['account_id'], dict(target=task['target'], message_id=message_id,
+                          text=text, buttons=buttons, sender=sender, edited=False))
+    selected = next((run for run in runs if run['task_id'] == task['id']), None)
+    return web.json_response({'matched': result['matched'], 'run': run_view(selected) if selected else None})
+
+
+routes = [
+    web.get('/api/tasks', tasks), web.post('/api/tasks', tasks),
+    web.patch('/api/tasks/{id}', change_task), web.delete('/api/tasks/{id}', change_task),
+    web.post('/api/tasks/{id}/preview', preview), web.post('/api/tasks/{id}/run', run_task),
+    web.post('/api/tasks/{id}/simulate', simulate), web.post('/api/demo/events', demo_event),
+]

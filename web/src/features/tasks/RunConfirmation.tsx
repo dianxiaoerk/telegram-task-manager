@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Play, RefreshCw } from 'lucide-react'
-import { useWorkbench } from '../context'
-import { endpointId, request } from '../lib/api'
-import { dateTime } from '../lib/format'
-import { useMutation } from '../lib/hooks'
-import type { Run, RunPreview, Task } from '../types'
-import { Button, Dialog, ErrorNotice, Loading, Notice } from './ui'
+import { useWorkbench } from '../../context'
+import { endpointId, request } from '../../lib/api'
+import { dateTime } from '../../lib/format'
+import { useMutation } from '../../lib/hooks'
+import type { Run, RunPreview, Task } from '../../types'
+import { Button, Dialog, ErrorNotice, Loading, Notice } from '../../components/ui'
 import { TaskSummary } from './TaskSummary'
 export function RunConfirmation({
   task,

@@ -15,9 +15,13 @@ export class ApiError extends Error {
     this.fields = fields
   }
 }
+export function isRevisionConflict(error?: ApiError) {
+  return error?.status === 409 && (error.code === 'conflict' || error.code === 'revision_conflict')
+}
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   body?: unknown
+  idempotencyKey?: string
   signal?: AbortSignal
 }
 let csrfToken: string | undefined
@@ -40,6 +44,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken
+    if (method === 'POST' && options.idempotencyKey)
+      headers['Idempotency-Key'] = options.idempotencyKey
     const response = await fetch(`/api${path}`, {
       method,
       credentials: 'same-origin',

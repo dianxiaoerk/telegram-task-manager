@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, LoaderCircle, QrCode, RefreshCw, ShieldCheck } from 'lucide-react'
-import { useWorkbench } from '../context'
-import { endpointId, request } from '../lib/api'
-import { dateTime } from '../lib/format'
-import { useMutation, useResource } from '../lib/hooks'
-import type { QrChallenge } from '../types'
-import { Badge, Button, Dialog, ErrorNotice, Field, Icon, Notice } from './ui'
+import { useWorkbench } from '../../context'
+import { endpointId, request } from '../../lib/api'
+import { dateTime } from '../../lib/format'
+import { useMutation, useResource } from '../../lib/hooks'
+import type { QrChallenge } from '../../types'
+import { Badge, Button, Dialog, ErrorNotice, Field, Icon, Notice } from '../../components/ui'
 
 export function QrLogin({ onClose }: { onClose: () => void }) {
   const { session, refreshAccounts, notify } = useWorkbench()

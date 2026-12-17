@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import os
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,11 @@ class Settings:
         username = os.environ.get('TGM_ADMIN_USERNAME', 'admin').strip()
         api_id = int(os.environ.get('TGM_API_ID', '0'))
         api_hash = os.environ.get('TGM_API_HASH', '')
+        timezone = os.environ.get('TGM_TIMEZONE', 'Asia/Shanghai')
+        try:
+            ZoneInfo(timezone)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError('TGM_TIMEZONE 必须是有效的 IANA 时区') from error
         public_origin = os.environ.get('TGM_PUBLIC_ORIGIN') or None
         if public_origin:
             parsed = urlsplit(public_origin)
@@ -45,6 +51,7 @@ class Settings:
         return cls(mode=mode, data_dir=Path(data_dir or os.environ.get('TGM_DATA_DIR', f'var/v3-{mode}')).expanduser().resolve(),
                    host=host or os.environ.get('TGM_HOST', '127.0.0.1'),
                    port=port if port is not None else int(os.environ.get('TGM_PORT', '20225')),
-                   admin_username=username, admin_password=password, api_id=api_id, api_hash=api_hash,
+                   timezone=timezone, admin_username=username, admin_password=password,
+                   api_id=api_id, api_hash=api_hash,
                    secure_cookie=os.environ.get('TGM_COOKIE_SECURE', '').lower() == 'true' or bool(public_origin and public_origin.startswith('https://')),
                    public_origin=public_origin)

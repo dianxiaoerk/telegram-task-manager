@@ -1,18 +1,16 @@
 # Telegram Task Manager 新版设计
 
-日期：2026-12-16。用户已授权直接开始重写；以下细节是实现选择，随验收更新。
+设计始于 2026-12-16，2026-12-17 完成产品流程、架构与模块边界复核。验收以 V3 自身的产品目标和接口为准。
 
 ## 目标与交付
 
-重新实现适合日常使用的 Telegram 自动化工作台，优先保证任务可解释、及时反馈、手机可用，以及停用、并发、断线和重启时的正确行为。旧代码只提供功能与故障案例，不迁移旧数据，不兼容旧 API。
+重新实现适合日常使用的 Telegram 自动化工作台，优先保证任务可解释、及时反馈、手机可用，以及停用、并发、断线和重启时的正确行为。V3 使用独立的任务模型、接口和数据目录。
 
 完整产品覆盖多账号、定时签到、消息触发领取、个人回复、执行记录、参与结果、Bot 管理、可选 AI 和备份恢复。分阶段实现，每阶段必须可运行验证。第一阶段交付任务中心、账号连接流程、签到/监听/回复统一模型、持久执行、演示客户端、真实 Telegram 适配边界和响应式网页。复杂领取答题、Bot、AI 和 R2 运维集成逐项追踪，不用占位按钮冒充已完成。
 
 ## 选型
 
-- 继续修补旧单文件应用：会继承全局状态与交互竞态，不适合新基础。
-- 全 TypeScript：统一语言，但需要重新验证 Telegram 客户端。
-- 选择 Python 异步服务 + SQLite + React/TypeScript：Telethon 接入 Telegram，aiohttp 提供 HTTP，Vite 构建静态前端，同一服务托管。不引入 Redis、独立队列或微服务。Python >=3.12，后端使用标准库 unittest。
+Python 异步服务和 SQLite 负责持久执行，React/TypeScript 提供网页。Telethon 接入 Telegram，aiohttp 提供 HTTP，Vite 构建静态资源，由同一服务托管。Python >=3.12，后端使用标准库 unittest。
 
 SQLite 使用单应用连接、显式事务、外键、WAL、FULL synchronous 和实例锁。事务内不等待网络。记录实际列表耗时和前端包体，不以更换框架代替性能验证。
 
@@ -20,17 +18,40 @@ SQLite 使用单应用连接、显式事务、外键、WAL、FULL synchronous �
 
 中文优先。桌面左侧导航、任务列表和详情侧栏；手机底部四项导航和全宽详情。偏暖浅背景、深色文字、蓝色主操作、SVG 图标，系统字体，无远程字体依赖。筛选和搜索、明确的任务编辑表单、保存预览、执行确认和逐动作记录构成操作闭环。所有按钮有等待/失败反馈，错误就近展示，弹层支持焦点和 Escape。触控 >=44px，支持键盘、reduced-motion，手机无横向溢出。
 
-启停只更新 enabled 并检查 revision。手动执行先生成单次短期 token，显示账号、目标、动作和风险；重复提交同 token 返回原执行，旧 token 不执行新配置。RPC 返回仅为 submitted，不宣称签到或中奖成功。界面明确区分 queued/running/submitted/succeeded/failed/cancelled/unknown。
+启停只更新 enabled 并检查 revision。手动执行先生成单次短期 token，显示账号、目标、动作和风险；重复提交同 token 返回原执行，旧 token 不执行新配置。RPC 返回仅为 submitted，不宣称签到或中奖成功。M1 执行器只产生 submitted；succeeded 留给后续可信业务回执流程，当前还没有结果接收路径。界面明确区分 queued/running/submitted/succeeded/failed/cancelled/unknown。
+
+任务创建在预览后生成操作标识，相同请求断线重试返回已创建的任务。编辑只提交本地修改的字段，版本冲突后合并未冲突字段，并展示双方同时修改的字段供用户重新预览。任务和账号删除弹窗冻结所见配置与版本，后台刷新发现变更后要求重新打开确认。手机同位置连续点按不能直接越过预览。
+
+执行详情同时展示发送记录和独立的自动撤回记录。撤回包含等待、进行中、未提交、完成和未知状态，以及本账号消息编号、计划时间和原因。未知结果需要用户核对目标消息。
 
 ## 数据与执行
 
-Task 包含 id/name/kind/account_id/target/enabled/schedule/steps/match/reply/revision/timestamps。kind 为 sign/monitor/reply；schedule 为 time + IANA timezone 或 null；steps 为 send/wait/click。match 包含正文包含/排除、按钮文字和明确发送者；reply 为文本、每日上限和可选撤回秒数。输入严格白名单验证，修改携带 revision。
+Task 包含 id/name/kind/account_id/target/enabled/schedule/steps/match/reply/revision/timestamps。kind 为 sign/monitor/reply；schedule 为 time + IANA timezone 或 null；steps 为 send/wait/click。match 包含正文包含/排除、按钮文字和明确发送者；reply 为文本、每日上限和可选撤回秒数。回复额度按工作区时区切日，当前默认为 Asia/Shanghai。输入严格白名单验证，修改携带 revision。
 
 执行预留、动作意图、事件去重、结果与撤回义务均保存在 SQLite。一事务预留唯一执行键；每次发送/点击前复核任务版本、enabled、账号状态和连接世代，再落盘动作意图。每次 wait、排队和网络解析后复核；停用/编辑取消尚未发出的动作，已在网络中的动作如实记录。
 
-未知结果不自动重试。启动将遗留 sending/running 标为 unknown，未提交队列仅在配置/连接匹配时恢复。计划键含任务、时区日期与时间，重启不重复。事件按账号/对话/原消息/任务去重，编辑不产生第二次领取/回复，不同账号隔离。同账号同目标串行，其他目标有界并发。
+未知结果不自动重试。启动将遗留 sending/running 标为 unknown，未提交队列仅在配置/连接匹配时恢复。每日签到按任务和配置时区的当地日期预留，手动与定时共用当日预留，编辑计划不释放该日期。事件按同类任务、账号、对话和原消息去重，重叠规则和编辑不产生第二次动作，不同账号隔离。
+
+同账号同目标保持 FIFO 顺序，其他目标共享默认 4 个网络提交名额，用户配置的等待步骤会让出网络名额。正常接收最多 256 项未结束执行。手动或计划请求超限时不消耗操作键，消息事件超限时保存带原因的取消记录并保持去重。启动恢复的已持久化队列继续保留，活动协程数量仍受限。夏令时跳过的时间不预测为可执行计划，重复小时仍共用当地日期预留。
 
 Runtime 唯一拥有客户端；连接和扫码有世代，旧连接完成不能复活停用账号。扫码绑定当前浏览器会话与挑战 id，检查超时、取消和迟到结果。撤回义务持久化，任务删除不删除既有义务，恢复后仅撤回本账号实际发送的消息。
+
+工作区记录 demo/live 模式，启动在演示填充、账号状态更新和执行恢复之前验证模式。schema v2 在事务中升级合法的 V3 v1 数据，保存工作区模式、创建请求标识、演示消息计数和账号版本账本。已有数据库缺表、结构异常或版本不一致时拒绝打开。相同 Telegram ID 重新登录沿用递增账号版本，阻止旧浏览器请求操作新绑定。
+
+真实连接发布前核实授权用户与 tg_ID 一致。目标解析后核对包含对话类型的固定编号，发送或点击前重新读取触发消息并复核匹配规则，签到点击还需关联本次指令的 Bot 回复。恢复后的账号会话只从当前工作区解析，缺失会话会报错。启动先接收并保存事件，再等待其他账号连接，关闭先拒绝新执行并取消后台工作。
+
+## 按功能组织
+
+| 业务责任 | 后端模块 | 前端模块 |
+| --- | --- | --- |
+| 任务配置、创建去重、计划时间与确认 | task_manager/tasks/ | web/src/features/tasks/ |
+| 账号连接、绑定身份、会话与账号接口 | task_manager/accounts/ | web/src/features/accounts/ |
+| 执行排队、动作持久化、事件编辑与撤回 | task_manager/execution/ | 任务页面及运行详情使用执行接口 |
+| 执行历史、公开投影与撤回结果 | task_manager/runs/ | web/src/features/runs/ |
+| 提交上下文和 Telegram 传输约束 | task_manager/transport/、gateway.py | 通过功能接口调用 |
+| 离线快照、恢复与显式上传 | backup.py、r2.py | 当前使用命令行 |
+
+api.py 负责鉴权边界、公共页面和路由装配。Runtime 负责资源所有权和启动关闭。store.py 集中维护跨任务、账号、动作和撤回的原子事务，database.py 负责结构校验与迁移。页面保留展示与导航，任务编辑状态、冲突合并、确认和运行详情归各功能模块。复核结果与验证记录见 [review.md](review.md)。
 
 ## 运行边界
 

@@ -1,10 +1,12 @@
+import hashlib
+import json
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timezone
-import hashlib
 from pathlib import Path
 
-from task_manager.backup import create_snapshot
+from task_manager.backup import BackupError, create_snapshot
 from task_manager.r2 import R2Config, R2Client, R2Error, config_from_env
 from task_manager.store import Store
 
@@ -64,6 +66,121 @@ class R2Tests(unittest.TestCase):
         self.assertNotIn('secret-key', authorization)
         self.assertEqual(request.get_header('X-amz-content-sha256'),
                          hashlib.sha256(request.data).hexdigest())
+        for request, _ in requests:
+            self.assertEqual(request.get_header('If-none-match'), '*')
+            self.assertIn(';if-none-match;', request.get_header('Authorization'))
+
+    def test_retry_after_lost_acknowledgement_cannot_replace_existing_objects(self):
+        objects = {}
+
+        def opener(request, timeout):
+            if request.full_url in objects and request.get_header('If-none-match') == '*':
+                return _Response(412)
+            objects[request.full_url] = request.data
+            if request.full_url.endswith('/manifest.json') and len(objects) == 3:
+                raise TimeoutError('lost response')
+            return _Response()
+
+        client = R2Client(self.config(), opener=opener)
+        with self.assertRaises(R2Error):
+            client.upload_snapshot(self.snapshot)
+        self.assertEqual(len(objects), 3)
+        first_key = next(iter(objects))
+        objects[first_key] = b'pre-existing content'
+        before = objects.copy()
+        with self.assertRaisesRegex(R2Error, '412.*前缀'):
+            client.upload_snapshot(self.snapshot)
+        self.assertEqual(objects, before)
+
+    def test_http_error_preserves_status_without_exposing_response_details(self):
+        for code in (409, 412, 503):
+            with self.subTest(code=code):
+                def opener(request, timeout):
+                    raise urllib.error.HTTPError(request.full_url, code, 'secret-key', {}, None)
+                with self.assertRaisesRegex(R2Error, f'HTTP 状态 {code}') as exc:
+                    R2Client(self.config(), opener=opener).upload_snapshot(self.snapshot)
+                self.assertNotIn('secret-key', str(exc.exception))
+
+    def test_changed_session_does_not_reach_transport_or_publish_manifest(self):
+        uploaded = []
+
+        def opener(request, timeout):
+            uploaded.append(request.full_url.rsplit('/', 1)[1])
+            (self.snapshot / 'sessions/one.session').write_bytes(b'altered!!')
+            return _Response()
+
+        with self.assertRaises((R2Error, BackupError)):
+            R2Client(self.config(), opener=opener).upload_snapshot(self.snapshot)
+        self.assertEqual(uploaded, ['app.sqlite3'])
+
+    def test_replaced_session_symlink_is_rejected_even_if_digest_matches(self):
+        uploaded = []
+        session = self.snapshot / 'sessions/one.session'
+        outside = self.snapshot.parent / 'outside'
+        outside.write_bytes(session.read_bytes())
+
+        def opener(request, timeout):
+            uploaded.append(request.full_url.rsplit('/', 1)[1])
+            if len(uploaded) == 1:
+                session.unlink()
+                session.symlink_to(outside)
+            return _Response()
+
+        with self.assertRaises((R2Error, BackupError)):
+            R2Client(self.config(), opener=opener).upload_snapshot(self.snapshot)
+        self.assertEqual(uploaded, ['app.sqlite3'])
+
+    def test_manifest_changed_during_upload_is_not_published(self):
+        uploaded = []
+
+        def opener(request, timeout):
+            uploaded.append(request.full_url.rsplit('/', 1)[1])
+            (self.snapshot / 'manifest.json').write_bytes(b'{}')
+            return _Response()
+
+        with self.assertRaises((R2Error, BackupError)):
+            R2Client(self.config(), opener=opener).upload_snapshot(self.snapshot)
+        self.assertNotIn('manifest.json', uploaded)
+
+    def test_invalid_snapshot_never_starts_upload(self):
+        path = self.snapshot / 'manifest.json'
+        manifest = json.loads(path.read_bytes())
+        manifest['schema_version'] = 999
+        path.write_text(json.dumps(manifest))
+        client = R2Client(self.config(), opener=lambda *args, **kwargs: self.fail('unexpected PUT'))
+        with self.assertRaises(BackupError):
+            client.upload_snapshot(self.snapshot)
+
+    def test_already_sent_file_changed_before_completion_prevents_manifest_put(self):
+        uploaded = []
+
+        def opener(request, timeout):
+            uploaded.append(request.full_url.rsplit('/', 1)[1])
+            if len(uploaded) == 2:
+                (self.snapshot / 'app.sqlite3').write_bytes(b'changed')
+            return _Response()
+
+        with self.assertRaises(BackupError):
+            R2Client(self.config(), opener=opener).upload_snapshot(self.snapshot)
+        self.assertEqual(uploaded, ['app.sqlite3', 'one.session'])
+
+    def test_duplicate_upload_stops_at_first_conflict_without_unconditional_retry(self):
+        objects, attempts = {}, []
+
+        def opener(request, timeout):
+            attempts.append(request.full_url)
+            if request.full_url in objects and request.get_header('If-none-match') == '*':
+                raise urllib.error.HTTPError(request.full_url, 412, 'exists', {}, None)
+            objects[request.full_url] = request.data
+            return _Response()
+
+        client = R2Client(self.config(), opener=opener)
+        client.upload_snapshot(self.snapshot)
+        before = objects.copy()
+        with self.assertRaisesRegex(R2Error, '412'):
+            client.upload_snapshot(self.snapshot)
+        self.assertEqual(attempts, [*before, next(iter(before))])
+        self.assertEqual(objects, before)
 
     def test_configuration_requires_all_values_and_https_endpoint(self):
         with self.assertRaises(R2Error):

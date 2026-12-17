@@ -9,7 +9,7 @@ from task_manager.models import DomainError
 from task_manager.store import Store
 
 
-class EngineTests(unittest.IsolatedAsyncioTestCase):
+class EngineCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.tmp.name) / 'app.sqlite3')
@@ -41,6 +41,8 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.005)
         self.fail('执行未结束')
 
+
+class EngineTests(EngineCase):
     async def test_confirmation_retry_is_one_run_one_send(self):
         task = self.task()
         a, b = await asyncio.gather(*(self.engine.enqueue(task['id'], task['revision'], 'same', 'manual') for _ in range(2)))

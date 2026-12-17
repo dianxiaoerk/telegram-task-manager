@@ -10,20 +10,18 @@ import {
   Pencil,
   Play,
   Plus,
-  RefreshCw,
   Search,
   Trash2,
   X,
 } from 'lucide-react'
 import { useWorkbench } from '../context'
-import { endpointId, request } from '../lib/api'
+import { endpointId, isRevisionConflict, request } from '../lib/api'
 import { dateTime, kindLabel, timeOnly } from '../lib/format'
 import { navigate, useMutation, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run, Task, TaskKind } from '../types'
 import {
   Badge,
   Button,
-  Dialog,
   Empty,
   ErrorNotice,
   Icon,
@@ -31,14 +29,15 @@ import {
   RunBadge,
   SectionHeading,
 } from '../components/ui'
-import { TaskEditor } from '../components/TaskEditor'
-import { TaskSummary } from '../components/TaskSummary'
-import { RunConfirmation } from '../components/RunConfirmation'
-import { EventSimulator } from '../components/EventSimulator'
+import { TaskDeleteConfirmation } from '../features/tasks/TaskDeleteConfirmation'
+import { TaskEditor } from '../features/tasks/TaskEditor'
+import { TaskSummary } from '../features/tasks/TaskSummary'
+import { RunConfirmation } from '../features/tasks/RunConfirmation'
+import { EventSimulator } from '../features/tasks/EventSimulator'
 
 export function TaskToggle({ task, onUpdated }: { task: Task; onUpdated: () => void }) {
   const mutation = useMutation()
-  const [conflict, setConflict] = useState(false)
+  const conflict = isRevisionConflict(mutation.error)
   return (
     <div className="task-toggle-wrap">
       <button
@@ -57,12 +56,7 @@ export function TaskToggle({ task, onUpdated }: { task: Task; onUpdated: () => v
                 body: { revision: task.revision, enabled: !task.enabled },
                 signal,
               }),
-            {
-              onSuccess: onUpdated,
-              onError: (error) => {
-                if (error.status === 409) setConflict(true)
-              },
-            },
+            { onSuccess: onUpdated },
           )
         }
       >
@@ -79,8 +73,7 @@ export function TaskToggle({ task, onUpdated }: { task: Task; onUpdated: () => v
           <Button
             variant="ghost"
             onClick={() => {
-              onUpdated()
-              setConflict(false)
+              if (conflict) onUpdated()
               mutation.clearError()
             }}
           >
@@ -397,7 +390,6 @@ function TaskDetail({
   const [confirmRun, setConfirmRun] = useState(false)
   const [simulate, setSimulate] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const remove = useMutation()
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
@@ -544,58 +536,17 @@ function TaskDetail({
         />
       )}
       {deleting && (
-        <Dialog
-          title="删除这项任务？"
+        <TaskDeleteConfirmation
+          task={task}
           onClose={() => setDeleting(false)}
-          closeDisabled={remove.busy}
-        >
-          <div className="dialog-body">
-            <p>将删除「{task.name}」的任务配置。已有执行记录与撤回义务会保留。</p>
-            <ErrorNotice error={remove.error}>
-              {remove.error?.status === 409 && (
-                <Button
-                  icon={RefreshCw}
-                  onClick={() => {
-                    onUpdated()
-                    remove.clearError()
-                  }}
-                >
-                  刷新任务版本
-                </Button>
-              )}
-            </ErrorNotice>
-          </div>
-          <div className="dialog-footer">
-            <Button onClick={() => setDeleting(false)} disabled={remove.busy}>
-              保留任务
-            </Button>
-            <Button
-              variant="danger"
-              icon={Trash2}
-              busy={remove.busy}
-              onClick={() =>
-                void remove.run(
-                  (signal) =>
-                    request(`/tasks/${endpointId(task.id)}`, {
-                      method: 'DELETE',
-                      body: { revision: task.revision },
-                      signal,
-                    }),
-                  {
-                    onSuccess: () => {
-                      setDeleting(false)
-                      onUpdated()
-                      notify('任务已删除')
-                      navigate('tasks')
-                    },
-                  },
-                )
-              }
-            >
-              确认删除
-            </Button>
-          </div>
-        </Dialog>
+          onRefresh={onUpdated}
+          onDeleted={() => {
+            setDeleting(false)
+            onUpdated()
+            notify('任务已删除')
+            navigate('tasks')
+          }}
+        />
       )}
     </aside>
   )

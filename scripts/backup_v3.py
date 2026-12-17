@@ -16,18 +16,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Telegram Task Manager 新版备份快照工具')
     subparsers = parser.add_subparsers(dest='command', required=True)
 
-    snapshot_parser = subparsers.add_parser('snapshot', help='创建新的本地一致快照')
+    snapshot_parser = subparsers.add_parser(
+        'snapshot', help='停止服务后创建本地一致快照',
+        description='请先停止服务。快照工具会独占实例锁，目标必须是源目录以外的新目录。',
+    )
     snapshot_parser.add_argument('source_dir')
     snapshot_parser.add_argument('snapshot_dir')
 
-    verify_parser = subparsers.add_parser('verify', help='验证快照清单、校验和与 SQLite 完整性')
+    verify_parser = subparsers.add_parser('verify', help='验证清单、校验和、数据库结构和正式账号会话')
     verify_parser.add_argument('snapshot_dir')
 
-    restore_parser = subparsers.add_parser('restore', help='恢复到不存在的新目录')
+    restore_parser = subparsers.add_parser('restore', help='恢复到快照目录以外的新目录')
     restore_parser.add_argument('snapshot_dir')
     restore_parser.add_argument('destination_dir')
 
-    upload_parser = subparsers.add_parser('upload', help='显式上传已验证快照到 R2')
+    upload_parser = subparsers.add_parser('upload', help='显式上传已验证快照到 R2，遇到同名对象时停止')
     upload_parser.add_argument('snapshot_dir')
 
     args = parser.parse_args(argv)

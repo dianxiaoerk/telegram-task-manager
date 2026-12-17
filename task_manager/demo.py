@@ -28,5 +28,5 @@ def seed(store):
         run, _ = store.reserve_run(task['id'], task['revision'], f'demo-seed:{index}', 'schedule')
         store.set_run_status(run['id'], 'running')
         action = store.begin_action(run['id'], 0, 'send')
-        store.finish_action(action['id'], 'submitted', '模拟接口已返回', message_id=100 + index)
+        store.finish_action(action['id'], 'submitted', '模拟接口已返回', message_id=store.next_demo_message_id())
         store.set_run_status(run['id'], 'submitted', '演示记录：动作已提交，等待可关联回执')
