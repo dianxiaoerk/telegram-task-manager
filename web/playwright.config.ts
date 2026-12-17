@@ -4,6 +4,8 @@ export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: false,
   retries: 0,
+  timeout: process.env.E2E_BASE_URL ? 90_000 : 30_000,
+  expect: { timeout: process.env.E2E_BASE_URL ? 15_000 : 5_000 },
   reporter: 'list',
   use: {
     baseURL: process.env.E2E_BASE_URL || 'http://127.0.0.1:5173',

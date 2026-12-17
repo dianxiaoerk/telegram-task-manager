@@ -8,13 +8,15 @@ async function setup(page: Page) {
   await page.getByRole('button', { name: '进入演示工作台' }).click()
   await expect(page.getByRole('heading', { level: 1, name: '任务中心' })).toBeVisible()
   const session: Session = await (await page.request.get('/api/session')).json()
+  expect(session.authenticated).toBe(true)
+  expect(session.csrf_token).toBeTruthy()
   const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': session.csrf_token! }
-  const account: Account = await (
-    await page.request.post('/api/accounts/demo', {
-      headers,
-      data: { name: `任务回归 ${crypto.randomUUID()}` },
-    })
-  ).json()
+  const created = await page.request.post('/api/accounts/demo', {
+    headers,
+    data: { name: `任务回归 ${crypto.randomUUID()}` },
+  })
+  expect(created.status()).toBe(201)
+  const account: Account = await created.json()
   const name = `测试任务 ${account.id}`
   const dialog = page.getByRole('dialog')
   const readTasks = async () => {
