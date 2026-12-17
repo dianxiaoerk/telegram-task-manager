@@ -1,0 +1,62 @@
+import type { RunStatus, Step, TaskKind } from '../types'
+export const kindLabel: Record<TaskKind, string> = {
+  sign: '定时签到',
+  monitor: '消息监听',
+  reply: '自动回复',
+}
+export const runLabel: Record<RunStatus, string> = {
+  queued: '排队中',
+  running: '执行中',
+  submitted: '已提交',
+  succeeded: '已成功',
+  failed: '执行失败',
+  cancelled: '已取消',
+  unknown: '结果未知',
+}
+export const runTone: Record<RunStatus, string> = {
+  queued: 'neutral',
+  running: 'blue',
+  submitted: 'blue',
+  succeeded: 'green',
+  failed: 'red',
+  cancelled: 'neutral',
+  unknown: 'amber',
+}
+export const triggerLabel = { manual: '手动执行', schedule: '定时计划', event: '消息触发' }
+export function dateTime(value?: string | null, options: Intl.DateTimeFormatOptions = {}) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '时间不可用'
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    ...options,
+  }).format(date)
+}
+export function timeOnly(value?: string | null) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
+}
+export function stepLabel(step: Step) {
+  return step.type === 'wait'
+    ? `等待 ${step.seconds} 秒`
+    : `${step.type === 'send' ? '发送' : '点击按钮'}「${step.text}」`
+}
+export function lines(text: string) {
+  return text
+    .split(String.fromCharCode(10))
+    .map((value) => value.trim())
+    .filter(Boolean)
+}
+export function initial(name: string) {
+  return [...name.trim()][0]?.toUpperCase() || 'T'
+}

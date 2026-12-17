@@ -14,6 +14,10 @@ build/
 .DS_Store
 .idea/
 .vscode/
+node_modules/
+var/
+playwright-report/
+test-results/
 
 # Real configuration and credentials
 .env

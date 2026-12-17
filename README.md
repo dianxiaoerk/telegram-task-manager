@@ -1,5 +1,44 @@
 # Telegram Task Manager
 
+新版正在 `codex/rebuild-v3` 从头实现。产品与架构见 [新版设计](docs/rebuild/design.md)，接口见 [API](docs/rebuild/api.md)，功能与验收边界见 [覆盖清单](docs/rebuild/acceptance.md)。旧生产基线留在根目录供参考，新版运行入口是 `task_manager/`，网页源码是 `web/`。
+
+## 新版本地演示
+
+要求 Python >=3.12、Node >=22.12。下面的演示只使用合成账号、虚拟 Telegram 客户端和独立数据库，不需要 Telegram 凭据。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+npm --prefix web ci
+npm --prefix web run build
+.venv/bin/python -m task_manager --demo
+```
+
+打开 `http://127.0.0.1:20225`，选择演示登录。状态默认位于 `var/v3-demo/`，可以通过 `--data-dir` 改为其他独立目录。演示扫码是模拟配对，不提供真实 Telegram 授权二维码。源码变更后重跑前端 build；开发时另运行 `npm --prefix web run dev`，Vite 将 `/api` 转到本机 20225。
+
+目前的闭环是任务创建/编辑/启停/删除、手动执行确认、消息匹配试算、模拟事件、账号管理和逐动作执行记录。正式 Telegram 适配器另行配置；真实账号与生产切换尚未验收。管理 Bot、AI 答题、复杂领取流程、参与中奖回填、通知和自动 R2 备份仍是后续工作，不能把此开发版当作完整替代版本。
+
+## 新版验证
+
+```bash
+.venv/bin/python -B -m unittest discover -s tests_v3 -p 'test_*.py'
+npm --prefix web test
+npm --prefix web run build
+```
+
+浏览器验收需要先启动隔离演示服务，再运行桌面和移动端 Playwright 场景：
+
+```bash
+.venv/bin/python -m task_manager --demo --data-dir /tmp/tgm-e2e --port 20225
+E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e
+```
+
+合成性能检查使用 `.venv/bin/python scripts/benchmark_v3.py`，只操作临时 SQLite 数据，不读取运行目录。
+
+正式运行配置与恢复说明见 [运行说明](docs/rebuild/operations.md)。不读取旧 `.env`，也不自动导入旧账号、任务或会话。
+
+## 旧生产基线
+
 Telegram 多账号签到、红包及抽奖任务管理器，提供网页工作台和 Telegram 管理菜单。
 
 本仓库于 2026-12-16 从凤凰城 ARM 当前运行版本 `2.18.1-beat.24cfd0e-security.15` 初始化，用于统一维护源码、测试和部署文档。初始导入的 29 个应用文件已与服务器进行 SHA-256 比较，全部一致。导入记录见 [源码基线](docs/BASELINE.md)。

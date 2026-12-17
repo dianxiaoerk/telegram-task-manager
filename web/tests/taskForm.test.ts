@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { toDraft, toForm, validateForm } from '../src/lib/taskForm'
+import { lines, runLabel, runTone } from '../src/lib/format'
+const valid = () => ({
+  ...toForm(undefined, 'account-1'),
+  name: '每日签到',
+  target: '@test_bot',
+  steps: [{ id: 's1', type: 'send' as const, value: '/sign' }],
+})
+describe('任务草稿与服务边界', () => {
+  it('将表单转换为严格白名单的 snake_case 草稿', () => {
+    expect(toDraft(valid())).toEqual({
+      name: '每日签到',
+      kind: 'sign',
+      account_id: 'account-1',
+      target: '@test_bot',
+      enabled: true,
+      schedule: null,
+      steps: [{ type: 'send', text: '/sign' }],
+      match: { include: [], exclude: [], buttons: [], sender: null },
+      reply: { text: '', daily_limit: 1, retract_after: null },
+    })
+    expect(validateForm(valid())).toEqual({})
+  })
+  it('有时区的每日计划只适用于 sign', () => {
+    const form = { ...valid(), scheduled: true, time: '08:30', timezone: 'Asia/Shanghai' }
+    expect(toDraft(form).schedule).toEqual({ time: '08:30', timezone: 'Asia/Shanghai' })
+    expect(validateForm({ ...form, timezone: 'Not/AZone' })).toHaveProperty('timezone')
+    expect(toDraft({ ...form, kind: 'monitor' }).schedule).toBeNull()
+  })
+  it('保留重复的消息按钮，以便后端检测歧义', () =>
+    expect(lines('领取\n领取')).toEqual(['领取', '领取']))
+  it('0 表示立即撤回，小数延迟也必须保留', () => {
+    for (const value of ['0', '0.25', '86400']) {
+      const form = { ...valid(), kind: 'reply' as const, reply_text: '收到', retract_after: value }
+      expect(validateForm(form)).toEqual({})
+      expect(toDraft(form).reply.retract_after).toBe(Number(value))
+    }
+  })
+  it.each(['-1', '86400.1', 'Infinity', 'NaN'])('拒绝无效的撤回延迟 %s', (value) => {
+    expect(
+      validateForm({ ...valid(), kind: 'reply', reply_text: '收到', retract_after: value }),
+    ).toHaveProperty('retract_after')
+  })
+  it.each(['0', '1001', '1.5'])('拒绝无效每日上限 %s', (value) => {
+    expect(
+      validateForm({ ...valid(), kind: 'reply', reply_text: '收到', daily_limit: value }),
+    ).toHaveProperty('daily_limit')
+  })
+  it('发送回复时不携带额外步骤', () =>
+    expect(toDraft({ ...valid(), kind: 'reply', reply_text: '你好' }).steps).toEqual([]))
+  it('拒绝没有发送或点击动作的执行步骤', () =>
+    expect(
+      validateForm({ ...valid(), steps: [{ id: 'w', type: 'wait', value: '1' }] }),
+    ).toHaveProperty('steps'))
+  it('sign 的 click 必须在本次 send 之后', () => {
+    const click = { id: 'c', type: 'click' as const, value: '签到' }
+    expect(validateForm({ ...valid(), steps: [click] })).toHaveProperty('step-0')
+    expect(validateForm({ ...valid(), steps: [...valid().steps, click] })).toEqual({})
+    expect(validateForm({ ...valid(), kind: 'monitor', steps: [click] })).toEqual({})
+  })
+  it('步骤数量和等待总时长受约束', () => {
+    expect(
+      validateForm({ ...valid(), steps: Array.from({ length: 21 }, () => valid().steps[0]) }),
+    ).toHaveProperty('steps')
+    const wait = { id: 'w', type: 'wait' as const, value: '3600' }
+    expect(
+      validateForm({ ...valid(), steps: [...valid().steps, wait, wait, wait] }),
+    ).toHaveProperty('steps')
+    expect(
+      validateForm({ ...valid(), steps: [...valid().steps, { ...wait, value: '3600.1' }] }),
+    ).toHaveProperty('step-1')
+  })
+  it('限制任务名、发送文字、按钮和匹配规则的长度', () => {
+    expect(validateForm({ ...valid(), name: '名'.repeat(81) })).toHaveProperty('name')
+    expect(
+      validateForm({ ...valid(), steps: [{ id: 's', type: 'send', value: '字'.repeat(4097) }] }),
+    ).toHaveProperty('step-0')
+    expect(validateForm({ ...valid(), kind: 'monitor', buttons: 'a'.repeat(121) })).toHaveProperty(
+      'buttons',
+    )
+    expect(
+      validateForm({
+        ...valid(),
+        kind: 'monitor',
+        include: Array.from({ length: 41 }, (_, index) => `a${index}`).join('\n'),
+      }),
+    ).toHaveProperty('include')
+  })
+  it.each(['test_bot', 'https://t.me/test_bot', '0'])('不接受无效目标 %s', (target) =>
+    expect(validateForm({ ...valid(), target })).toHaveProperty('target'),
+  )
+  it('已提交不标成成功，也不使用绿色成功标记', () => {
+    expect(runLabel.submitted).toBe('已提交')
+    expect(runTone.submitted).toBe('blue')
+  })
+})

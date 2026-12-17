@@ -1,0 +1,246 @@
+"""Pure domain models and validation for the rebuilt task manager.
+
+Task drafts require name, kind, account_id and target. Optional defaults are
+enabled=True, schedule=None, steps=[], an empty match, and an empty reply with
+daily_limit=1 and retract_after=None. Sign/monitor tasks must provide actionable
+steps; reply tasks require reply text and empty steps. A zero retract_after means
+immediate withdrawal. Only sign tasks accept a non-null schedule.
+Targets (and sender filters) are nonzero signed decimal ID strings, or an ASCII
+@username of 1..32 characters starting with a letter. Bare usernames and all
+links are rejected. IDs are canonicalized and usernames are case insensitive.
+"""
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timezone
+from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+VERSION = '3.0.0-dev.1'
+TASK_FIELDS = frozenset({
+    'name', 'kind', 'account_id', 'target', 'enabled', 'schedule', 'steps',
+    'match', 'reply',
+})
+TASK_KINDS = frozenset({'sign', 'monitor', 'reply'})
+STEP_TYPES = frozenset({'send', 'wait', 'click'})
+_ID_PATTERN = re.compile(r'-?[0-9]+', re.ASCII)
+_USERNAME_PATTERN = re.compile(r'@[A-Za-z][A-Za-z0-9_]{0,31}', re.ASCII)
+_TIME_PATTERN = re.compile(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', re.ASCII)
+_MAX_INTEGER = (1 << 63) - 1
+
+
+class DomainError(Exception):
+    def __init__(self, code: str, message: str, status: int = 422,
+                 fields: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+        self.fields = fields
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+def new_id() -> str:
+    return uuid4().hex
+
+
+def _invalid(field: str, message: str):
+    raise DomainError('validation_error', message, fields={field: message})
+
+
+def _object(value, field: str, allowed: set | frozenset) -> dict:
+    if not isinstance(value, dict):
+        _invalid(field, '必须是对象')
+    unknown = set(value) - allowed
+    if unknown:
+        paths = {f'{field}.{key}' if field else str(key): '未知字段' for key in unknown}
+        raise DomainError('validation_error', '包含未知字段', fields=paths)
+    return value
+
+
+def _string(value, field: str, *, empty: bool = False, strip: bool = False, maximum: int | None = None) -> str:
+    if not isinstance(value, str):
+        _invalid(field, '必须是字符串')
+    if not empty and not value.strip():
+        _invalid(field, '不能为空')
+    value = value.strip() if strip else value
+    if maximum is not None and len(value) > maximum:
+        _invalid(field, f'最多允许 {maximum} 个字符')
+    return value
+
+
+def _integer(value, field: str, minimum: int = 0) -> int:
+    if type(value) is not int or not minimum <= value <= _MAX_INTEGER:
+        _invalid(field, f'必须是大于等于 {minimum} 的有效整数')
+    return value
+
+
+def _number(value, field: str, *, positive: bool = False):
+    if type(value) not in (int, float):
+        _invalid(field, '必须是有限数字，不能使用布尔值')
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite or value < 0 or (positive and value == 0):
+        _invalid(field, '必须是有限的正数' if positive else '必须是有限的非负数')
+    return value
+
+
+def _target(value, field: str = 'target') -> str:
+    value = _string(value, field, strip=True)
+    if _ID_PATTERN.fullmatch(value):
+        # Bound the input before int() to keep arbitrarily long IDs a domain error.
+        if len(value.lstrip('-').lstrip('0')) > 19:
+            _invalid(field, '数字 ID 超出有效范围')
+        digits = value.lstrip('-').lstrip('0') or '0'
+        number = int(digits) * (-1 if value.startswith('-') else 1)
+        if number == 0 or not -(1 << 63) <= number <= _MAX_INTEGER:
+            _invalid(field, '数字 ID 必须是非零的 64 位整数')
+        return str(number)
+    if _USERNAME_PATTERN.fullmatch(value):
+        return value.lower()
+    _invalid(field, '请输入数字 ID 或 @username；不接受裸用户名、邀请链接或 URL')
+
+
+def _strings(value, field: str, *, maximum: int | None = None, item_maximum: int | None = None) -> list[str]:
+    if not isinstance(value, list):
+        _invalid(field, '必须是字符串列表')
+    if maximum is not None and len(value) > maximum:
+        _invalid(field, f'最多允许 {maximum} 项')
+    return [_string(item, f'{field}.{index}', maximum=item_maximum) for index, item in enumerate(value)]
+
+
+def _match(value) -> dict:
+    value = _object(value, 'match', {'include', 'exclude', 'buttons', 'sender'})
+    sender = value.get('sender')
+    if sender is not None:
+        sender = _target(sender, 'match.sender')
+    return {
+        'include': _strings(value.get('include', []), 'match.include', maximum=40, item_maximum=120),
+        'exclude': _strings(value.get('exclude', []), 'match.exclude', maximum=40, item_maximum=120),
+        'buttons': _strings(value.get('buttons', []), 'match.buttons', maximum=40, item_maximum=120),
+        'sender': sender,
+    }
+
+
+def validate_task(data: dict) -> dict:
+    """Return a fresh, complete TaskDraft; never coerce booleans to numbers."""
+    data = _object(data, '', TASK_FIELDS)
+    for field in ('name', 'kind', 'account_id', 'target'):
+        if field not in data:
+            _invalid(field, '缺少必填字段')
+    name = _string(data['name'], 'name', strip=True, maximum=80)
+    kind = _string(data['kind'], 'kind')
+    if kind not in TASK_KINDS:
+        _invalid('kind', '任务类型必须是 sign、monitor 或 reply')
+    account_id = _string(data['account_id'], 'account_id', strip=True, maximum=80)
+    target = _target(data['target'])
+    enabled = data.get('enabled', True)
+    if type(enabled) is not bool:
+        _invalid('enabled', '必须是布尔值')
+
+    schedule = data.get('schedule')
+    if schedule is not None:
+        if kind != 'sign':
+            _invalid('schedule', '只有签到任务可以配置定时计划')
+        schedule = _object(schedule, 'schedule', {'time', 'timezone'})
+        clock = _string(schedule.get('time'), 'schedule.time')
+        zone = _string(schedule.get('timezone'), 'schedule.timezone')
+        if not _TIME_PATTERN.fullmatch(clock):
+            _invalid('schedule.time', '时间格式必须为 HH:MM')
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            _invalid('schedule.timezone', '必须是有效的 IANA 时区')
+        schedule = {'time': clock, 'timezone': zone}
+
+    steps = data.get('steps', [])
+    if not isinstance(steps, list):
+        _invalid('steps', '必须是动作列表')
+    if kind == 'reply' and steps:
+        _invalid('steps', '回复任务通过 reply.text 发送消息，不接受额外步骤')
+    if kind != 'reply' and not 1 <= len(steps) <= 20:
+        _invalid('steps', '签到或监听任务必须包含 1 至 20 个步骤')
+    clean_steps = []
+    total_wait = 0
+    for index, step in enumerate(steps):
+        field = f'steps.{index}'
+        if not isinstance(step, dict):
+            _invalid(field, '动作必须是对象')
+        step_type = step.get('type')
+        if not isinstance(step_type, str) or step_type not in STEP_TYPES:
+            _invalid(f'{field}.type', '动作类型必须是 send、wait 或 click')
+        _object(step, field, {'type', 'seconds'} if step_type == 'wait' else {'type', 'text'})
+        if step_type == 'wait':
+            seconds = _number(step.get('seconds'), f'{field}.seconds')
+            if seconds > 3600:
+                _invalid(f'{field}.seconds', '单步等待最多为 3600 秒')
+            total_wait += seconds
+            clean_steps.append({'type': 'wait', 'seconds': seconds})
+        else:
+            maximum = 4096 if step_type == 'send' else 120
+            clean_steps.append({'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum)})
+    if total_wait > 7200:
+        _invalid('steps', '累计等待最多为 7200 秒')
+    if kind != 'reply' and not any(step['type'] in {'send', 'click'} for step in clean_steps):
+        _invalid('steps', '签到或监听任务必须至少包含一个发送或点击动作')
+    if kind == 'sign':
+        has_send = False
+        for index, step in enumerate(clean_steps):
+            if step['type'] == 'send':
+                has_send = True
+            elif step['type'] == 'click' and not has_send:
+                _invalid(f'steps.{index}', '按钮签到需要先发送本次指令，再查找明确关联的 Bot 回复')
+
+    match = _match(data.get('match', {}))
+    reply = _object(data.get('reply', {}), 'reply', {'text', 'daily_limit', 'retract_after'})
+    reply_text = _string(reply.get('text', ''), 'reply.text', empty=kind != 'reply', maximum=4096)
+    daily_limit = _integer(reply.get('daily_limit', 1), 'reply.daily_limit', 1)
+    if daily_limit > 1000:
+        _invalid('reply.daily_limit', '每日上限不能超过 1000')
+    retract_after = reply.get('retract_after')
+    if retract_after is not None:
+        retract_after = _number(retract_after, 'reply.retract_after')
+        if retract_after > 86400:
+            _invalid('reply.retract_after', '撤回延迟最多为 86400 秒')
+    return {
+        'name': name, 'kind': kind, 'account_id': account_id, 'target': target,
+        'enabled': enabled, 'schedule': schedule, 'steps': clean_steps, 'match': match,
+        'reply': {'text': reply_text, 'daily_limit': daily_limit, 'retract_after': retract_after},
+    }
+
+
+def match_message(task: dict, text: str, buttons: list[str], sender: str | None = None) -> dict:
+    """Match any included substring, no excluded substring, and an exact sender.
+
+    Configured button labels must identify exactly one actual button. Duplicate
+    identical buttons are ambiguous too; partial and case folded button matches
+    are never selected. Inputs and the task are left unchanged.
+    """
+    if not isinstance(task, dict):
+        _invalid('task', '必须是任务对象')
+    text = _string(text, 'text', empty=True)
+    buttons = _strings(buttons, 'buttons')
+    if sender is not None:
+        sender = _string(sender, 'sender')
+    rule = _match(task.get('match', {}))
+    reasons = []
+    if rule['include'] and not any(word in text for word in rule['include']):
+        reasons.append('正文不包含指定关键词')
+    if any(word in text for word in rule['exclude']):
+        reasons.append('正文包含排除关键词')
+    if rule['sender'] is not None and (sender is None or rule['sender'].casefold() != sender.casefold()):
+        reasons.append('发送者不匹配')
+    candidates = [button for button in buttons if button in rule['buttons']]
+    if rule['buttons'] and len(candidates) != 1:
+        reasons.append('没有精确匹配的按钮' if not candidates else '匹配按钮不唯一')
+    matched = not reasons
+    return {
+        'matched': matched, 'reasons': reasons if reasons else ['消息满足匹配条件'],
+        'selected_button': candidates[0] if matched and len(candidates) == 1 else None,
+    }

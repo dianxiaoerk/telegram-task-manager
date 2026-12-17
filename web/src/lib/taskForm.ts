@@ -1,0 +1,169 @@
+import type { Step, Task, TaskDraft, TaskKind } from '../types'
+import { lines } from './format'
+export interface StepInput {
+  id: string
+  type: Step['type']
+  value: string
+}
+export interface TaskForm {
+  name: string
+  kind: TaskKind
+  account_id: string
+  target: string
+  enabled: boolean
+  scheduled: boolean
+  time: string
+  timezone: string
+  steps: StepInput[]
+  include: string
+  exclude: string
+  buttons: string
+  sender: string
+  reply_text: string
+  daily_limit: string
+  retract_after: string
+}
+export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'): TaskForm {
+  return {
+    name: task?.name ?? '',
+    kind: task?.kind ?? 'sign',
+    account_id: task?.account_id ?? accountId,
+    target: task?.target ?? '',
+    enabled: task?.enabled ?? true,
+    scheduled: !!task?.schedule,
+    time: task?.schedule?.time ?? '09:00',
+    timezone: task?.schedule?.timezone ?? timezone,
+    steps: task?.steps.map((step) => ({
+      id: crypto.randomUUID(),
+      type: step.type,
+      value: step.type === 'wait' ? String(step.seconds) : step.text,
+    })) ?? [{ id: crypto.randomUUID(), type: 'send', value: '' }],
+    include: task?.match.include.join(String.fromCharCode(10)) ?? '',
+    exclude: task?.match.exclude.join(String.fromCharCode(10)) ?? '',
+    buttons: task?.match.buttons.join(String.fromCharCode(10)) ?? '',
+    sender: task?.match.sender ?? '',
+    reply_text: task?.reply.text ?? '',
+    daily_limit: String(task?.reply.daily_limit ?? 1),
+    retract_after: task?.reply.retract_after == null ? '' : String(task.reply.retract_after),
+  }
+}
+export function validateForm(form: TaskForm): Record<string, string> {
+  const errors: Record<string, string> = {}
+  if (!form.name.trim()) errors.name = '请填写任务名称。'
+  else if ([...form.name.trim()].length > 80) errors.name = '任务名称最多 80 个字符。'
+  if (!form.account_id) errors.account_id = '请选择执行账号。'
+  if (!form.target.trim()) errors.target = '请填写目标对话，例如 @example_bot 或对话 ID。'
+  else if (!validTarget(form.target))
+    errors.target = '请输入非零数字 ID 或 @用户名，不接受链接或裸用户名。'
+  if (form.kind === 'sign' && form.scheduled) {
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(form.time)) errors.time = '请填写有效的每日时间。'
+    try {
+      new Intl.DateTimeFormat('zh-CN', { timeZone: form.timezone }).format()
+    } catch {
+      errors.timezone = '请输入有效的 IANA 时区，例如 Asia/Shanghai。'
+    }
+    if (!form.timezone.trim()) errors.timezone = '请填写时区。'
+  }
+  if (form.kind !== 'reply') {
+    if (!form.steps.length || form.steps.length > 20) errors.steps = '请添加 1 至 20 个执行步骤。'
+    else if (!form.steps.some((step) => step.type === 'send' || step.type === 'click'))
+      errors.steps = '至少需要一个发送或点击动作。'
+    let totalWait = 0
+    let sent = false
+    form.steps.forEach((step, index) => {
+      if (form.kind === 'sign' && step.type === 'click' && !sent)
+        errors[`step-${index}`] = '签到的点击步骤前必须有本次执行的发送指令。'
+      if (step.type === 'send') sent = true
+      if (step.type === 'wait') {
+        if (
+          !step.value.trim() ||
+          !Number.isFinite(Number(step.value)) ||
+          Number(step.value) < 0 ||
+          Number(step.value) > 3600
+        )
+          errors[`step-${index}`] = '单步等待必须为 0 至 3600 秒，可填写小数。'
+        else totalWait += Number(step.value)
+      } else if (!step.value.trim())
+        errors[`step-${index}`] =
+          step.type === 'send' ? '请填写发送内容。' : '请填写需要精确匹配的按钮文字。'
+      else if ([...step.value].length > (step.type === 'send' ? 4096 : 120))
+        errors[`step-${index}`] =
+          step.type === 'send' ? '发送内容最多 4096 个字符。' : '按钮文字最多 120 个字符。'
+    })
+    if (totalWait > 7200) errors.steps = '所有步骤的累计等待最多 7200 秒。'
+  }
+  if (form.kind !== 'sign')
+    for (const key of ['include', 'exclude', 'buttons'] as const) {
+      const values = lines(form[key])
+      if (values.length > 40 || values.some((value) => [...value].length > 120))
+        errors[key] = '最多 40 项，每项最多 120 个字符。'
+    }
+  if (form.kind !== 'sign' && form.sender.trim() && !validTarget(form.sender))
+    errors.sender = '请输入非零数字 ID 或 @用户名。'
+  if (form.kind === 'reply') {
+    if (!form.reply_text.trim()) errors.reply_text = '请填写回复内容。'
+    else if ([...form.reply_text].length > 4096) errors.reply_text = '回复内容最多 4096 个字符。'
+    if (
+      !form.daily_limit.trim() ||
+      !Number.isSafeInteger(Number(form.daily_limit)) ||
+      Number(form.daily_limit) < 1 ||
+      Number(form.daily_limit) > 1000
+    )
+      errors.daily_limit = '每日上限必须为 1 至 1000 的整数。'
+    if (
+      form.retract_after.trim() &&
+      (!Number.isFinite(Number(form.retract_after)) ||
+        Number(form.retract_after) < 0 ||
+        Number(form.retract_after) > 86400)
+    )
+      errors.retract_after = '撤回延迟为 0 至 86400 秒，可填写小数；留空不撤回。'
+  }
+  return errors
+}
+function validTarget(value: string) {
+  const text = value.trim()
+  if (/^@[A-Za-z][A-Za-z0-9_]{0,31}$/.test(text)) return true
+  if (!/^-?[0-9]+$/.test(text)) return false
+  try {
+    const id = BigInt(text)
+    return id !== 0n && id >= -(2n ** 63n) && id <= 2n ** 63n - 1n
+  } catch {
+    return false
+  }
+}
+export function toDraft(form: TaskForm): TaskDraft {
+  return {
+    name: form.name.trim(),
+    kind: form.kind,
+    account_id: form.account_id,
+    target: form.target.trim(),
+    enabled: form.enabled,
+    schedule:
+      form.kind === 'sign' && form.scheduled
+        ? { time: form.time, timezone: form.timezone.trim() }
+        : null,
+    steps:
+      form.kind === 'reply'
+        ? []
+        : form.steps.map((step) =>
+            step.type === 'wait'
+              ? { type: 'wait', seconds: Number(step.value) }
+              : { type: step.type, text: step.value },
+          ),
+    match:
+      form.kind === 'sign'
+        ? { include: [], exclude: [], buttons: [], sender: null }
+        : {
+            include: lines(form.include),
+            exclude: lines(form.exclude),
+            buttons: lines(form.buttons),
+            sender: form.sender.trim() || null,
+          },
+    reply: {
+      text: form.kind === 'reply' ? form.reply_text : '',
+      daily_limit: form.kind === 'reply' ? Number(form.daily_limit) : 1,
+      retract_after:
+        form.kind === 'reply' && form.retract_after.trim() ? Number(form.retract_after) : null,
+    },
+  }
+}
