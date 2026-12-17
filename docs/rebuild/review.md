@@ -58,7 +58,8 @@ V3 使用单进程 aiohttp 服务、SQLite 持久状态和 React/TypeScript 前�
 | `.venv/bin/python -B tests/smoke_http.py` | HTTP 冒烟通过 |
 | `npm --prefix web run test` | 41 项通过 |
 | `npm --prefix web run build` | typecheck 与 Vite 生产构建通过 |
-| `E2E_BASE_URL=http://127.0.0.1:5173 npm --prefix web run test:e2e -- --workers=2` | 生产主机 V3 demo API 联调，34 项中 33 项通过，1 项在桌面项目按设计跳过。仅触摸屏测试在手机项目中通过。 |
+| `E2E_BASE_URL=http://127.0.0.1:5173 npm --prefix web run test:e2e -- --workers=2` | 本机 Vite 页面连接生产主机 V3 demo API，34 项中 33 项通过，1 项在桌面项目按设计跳过。仅触摸屏测试在手机项目中通过。 |
+| `E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e -- --workers=2` | Playwright 经 SSH 隧道直接加载生产主机的构建前端和 API，34 项中 33 项通过，1 项在桌面项目按设计跳过；耗时 4.7 分钟。 |
 | `python scripts/check_repository.py` 与 `git diff --check` | 仓库检查通过，索引中 185 个文件，无拦截路径或识别出的凭据格式；diff 空白检查通过。 |
 
 生产主机为 Ubuntu ARM。`tgm-v3-test.service` 由 `tgm-v3test` 用户运行，监听 `127.0.0.1:20227`，数据目录为 `/var/lib/tgm-v3-test`。本机 Vite 通过 SSH 回环隧道连接该服务。服务 health 返回 `status=ok`、`3.0.0-dev.1`、`demo`；远端首页及构建 JS、CSS 返回 HTTP 200。旧 `abc1-phoenix.service` 在测试前后均为 `active`。未复用旧服务 `.env`、数据库、账号 session 或 Cloudflare Tunnel。
