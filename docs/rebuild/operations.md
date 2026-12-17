@@ -23,6 +23,9 @@
 | TGM_HOST / TGM_PORT | 默认 127.0.0.1:20225 |
 | TGM_COOKIE_SECURE | HTTPS 反代入口设置为 true |
 | TGM_PUBLIC_ORIGIN | HTTPS 反代时显式设置浏览器来源，例如 https://tasks.example.com（无路径）；同时自动启用 Secure cookie |
+| TGM_R2_ENDPOINT / TGM_R2_BUCKET | 显式备份命令使用的 R2 S3 endpoint 与 bucket |
+| TGM_R2_ACCESS_KEY_ID / TGM_R2_SECRET_ACCESS_KEY | 仅供显式备份命令使用的 R2 访问凭据，不写入文件或日志 |
+| TGM_R2_PREFIX | 可选的对象前缀，默认为空 |
 
 不自动读取 .env，不复用旧环境变量、服务名或 session。真实凭据只放在受限运行配置中，不放入源码、命令示例或交接文档。HTTP 反代使用显式 TGM_PUBLIC_ORIGIN 校验浏览器来源，不盲目信任转发头；本轮尚未配置反向代理或 systemd 发布。
 
@@ -56,6 +59,15 @@
 .venv/bin/python scripts/backup_v3.py restore /private/tmp/tgm-snapshot /private/tmp/tgm-restore
 ```
 
-快照包含 SQLite 一致副本、`sessions/` 普通文件和 `manifest.json`。清单记录格式版本、数据库 schema 版本、文件大小和 SHA-256。校验会拒绝符号链接、额外文件、篡改内容、损坏数据库和不完整清单。恢复目标必须不存在，已有目录不会被覆盖。工具只负责本地快照与恢复，不保存凭据、不上传 R2，也不替代正式的加密、保留和恢复演练。
+快照包含 SQLite 一致副本、`sessions/` 普通文件和 `manifest.json`。清单记录格式版本、数据库 schema 版本、文件大小和 SHA-256。校验会拒绝符号链接、额外文件、篡改内容、损坏数据库和不完整清单。恢复目标必须不存在，已有目录不会被覆盖。快照与恢复子命令不保存凭据、不上传 R2，也不替代正式的加密、保留和恢复演练。
+
+上传是独立的显式命令。它重新校验快照，再按 manifest 上传数据库、会话文件和清单，不运行应用调度。对象使用清单摘要命名空间，避免不同快照互相覆盖：
+
+```sh
+TGM_R2_ENDPOINT=... TGM_R2_ACCESS_KEY_ID=... TGM_R2_SECRET_ACCESS_KEY=... TGM_R2_BUCKET=... \
+  .venv/bin/python scripts/backup_v3.py upload /private/tmp/tgm-snapshot
+```
+
+上传器使用 R2 的 S3 签名请求，错误信息不包含密钥。当前未配置真实 R2 凭据，测试使用假传输验证请求和对象清单。
 
 正式发布前须补充并演练实际 R2 上传、加密、保留与恢复流程。快照必须在停止写入后复制完整数据库及 session 的 SQLite 配套文件，或使用 SQLite backup API；不能只拷贝一个仍在写入的主数据库。恢复到新独立目录，在隔离网关下核验 schema、账号/任务/历史数量、unknown 动作、配额和撤回义务，再申请真实连接验收。恢复旧备份后对可能已发出的动作保持 unknown，不静默清掉防重。

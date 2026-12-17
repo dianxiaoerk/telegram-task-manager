@@ -38,6 +38,12 @@ Store(path: str | Path) 打开并初始化，close()。每次操作事务提交�
 - `verify_snapshot(snapshot_dir) -> manifest`：校验清单、文件路径、大小、SHA-256、额外文件和 SQLite 完整性。
 - `restore_snapshot(snapshot_dir, destination_dir) -> manifest`：先校验快照，再恢复到不存在的新目录，不覆盖已有数据。
 
+## r2.py
+
+- `R2Config(endpoint, access_key_id, secret_access_key, bucket, prefix='')`：校验 HTTPS endpoint、bucket 和对象前缀。
+- `R2Client(config, timeout=30, opener=None).upload_snapshot(snapshot_dir) -> summary`：重新校验快照后显式 PUT 全部对象；`opener` 可注入假传输测试。
+- `config_from_env(environ=None) -> R2Config`：读取 `TGM_R2_*` 配置，缺少必填项时拒绝执行。
+
 ## gateway.py
 
 Gateway 中所有方法 async：connect(account:dict)、disconnect(account_id)、close()、send(account_id,target,text,reply_to:int|None=None) -> {message_id:int}、click(account_id,target,text,message_id:int|None=None) -> {message_id:int|None}、delete(account_id,target,message_id:int)。

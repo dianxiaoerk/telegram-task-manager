@@ -1,8 +1,4 @@
-"""Create, verify and restore local V3 snapshots.
-
-The command never uploads to an object store. Upload a verified snapshot with
-the deployment's approved Cloudflare R2 process after stopping runtime writes.
-"""
+"""Create, verify, restore and explicitly upload V3 snapshots."""
 from __future__ import annotations
 
 import argparse
@@ -13,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from task_manager.backup import BackupError, create_snapshot, restore_snapshot, verify_snapshot
+from task_manager.r2 import R2Error, R2Client, config_from_env
 
 
 def main(argv=None):
@@ -30,15 +27,20 @@ def main(argv=None):
     restore_parser.add_argument('snapshot_dir')
     restore_parser.add_argument('destination_dir')
 
+    upload_parser = subparsers.add_parser('upload', help='显式上传已验证快照到 R2')
+    upload_parser.add_argument('snapshot_dir')
+
     args = parser.parse_args(argv)
     try:
         if args.command == 'snapshot':
             result = create_snapshot(args.source_dir, args.snapshot_dir)
         elif args.command == 'verify':
             result = verify_snapshot(args.snapshot_dir)
-        else:
+        elif args.command == 'restore':
             result = restore_snapshot(args.snapshot_dir, args.destination_dir)
-    except BackupError as error:
+        elif args.command == 'upload':
+            result = R2Client(config_from_env()).upload_snapshot(args.snapshot_dir)
+    except (BackupError, R2Error) as error:
         print(f'备份操作失败：{error}', file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
