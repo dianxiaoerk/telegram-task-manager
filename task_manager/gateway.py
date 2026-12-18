@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .accounts.sessions import resolve_session
+from .packets.telegram import PacketSession, require_ordinary_activity
 from .transport import GatewayRejected, GatewayUncertain
 from .transport.submission import (
     button_labels, current_submission, is_message_id as _message_id, iter_message_buttons,
@@ -39,6 +40,7 @@ class _Connection:
     handlers: list = field(default_factory=list)
     dialog_peers: dict[str, Any] = field(default_factory=dict, repr=False)
     dialog_read: asyncio.Task | None = field(default=None, repr=False)
+    packet_inboxes: dict[str, PacketSession] = field(default_factory=dict, repr=False)
 
     def finish_dialog_read(self, read):
         self.dialog_read = None
@@ -155,6 +157,8 @@ class Gateway:
     async def _drop(self, slot):
         connection, slot.connection = slot.connection, None
         if connection is not None:
+            for session in connection.packet_inboxes.values():
+                session.interrupt()
             if connection.dialog_read is not None:
                 connection.dialog_read.cancel()
             await _release(connection.client, connection.handlers)
@@ -269,6 +273,9 @@ class Gateway:
 
     async def resolve_target(self, account_id, target, *, require_bot=False) -> str:
         raise NotImplementedError
+
+    def packet_session(self, account_id, target, message_id, packet):
+        raise GatewayRejected('演示环境请用规则试算预览机器人流程')
 
     async def list_dialogs(self, account_id, *, guard: Callable[[], None] | None = None) -> dict:
         connection = self._lease(account_id)
@@ -613,6 +620,9 @@ class TelethonGateway(Gateway):
                 reply_to = getattr(message, 'reply_to_msg_id', None)
                 if _message_id(reply_to):
                     payload['reply_to_message_id'] = reply_to
+                session = connection.packet_inboxes.get(target)
+                if session is not None and sender == target and getattr(message, 'out', None) is False:
+                    session.receive(message_id, _edited, bool(payload['buttons']))
                 await self.event_handler(account_id, payload)
             event = builder(incoming=True)
             connection.client.add_event_handler(handle, event)
@@ -640,8 +650,13 @@ class TelethonGateway(Gateway):
     async def resolve_target(self, account_id, target, *, require_bot=False):
         _, entity = await self._resolve(account_id, target, full=True)
         if require_bot:
+            if not getattr(entity, 'bot', False):
+                raise GatewayRejected('请检查目标是否为有效的 Telegram 机器人')
             return self._bot_id(entity)
         return self._peer_id(entity)
+
+    def packet_session(self, account_id, target, message_id, packet):
+        return PacketSession(self, account_id, target, message_id, packet)
 
     def _callback(self, message, text):
         matches = [button for button in iter_message_buttons(message) if button.text == text]
@@ -649,7 +664,7 @@ class TelethonGateway(Gateway):
             raise GatewayRejected('按钮文字必须精确且唯一')
         button = getattr(matches[0], 'button', matches[0])
         if (not isinstance(button, self._telethon().tl.types.KeyboardButtonCallback)
-                or not isinstance(button.data, bytes)):
+                or not isinstance(button.data, bytes) or getattr(button, 'requires_password', False)):
             raise GatewayRejected('仅允许回调按钮，不操作 URL 或其他按钮')
         return button
 
@@ -756,6 +771,8 @@ class TelethonGateway(Gateway):
         submission.event_message_id(message_id)
         bot_id = self._bot_id(entity) if command is not None else None
         message = await self._refresh_message(account_id, connection, entity, message_id)
+        if (submission.task or {}).get('kind') == 'monitor':
+            require_ordinary_activity(message_text(message))
         if command is not None and not self._is_bot_reply(message, bot_id, command):
             raise GatewayRejected('最新消息不是该 Bot 对本次签到指令的回复')
         button = self._callback(message, text)

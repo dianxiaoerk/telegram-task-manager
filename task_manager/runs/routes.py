@@ -1,9 +1,10 @@
 """Execution history and cancellation routes."""
 from aiohttp import web
 
-from ..http_support import RUNTIME, clean
+from ..http_support import RUNTIME, body, clean, exact
 from ..models import DomainError
 from ..store import RUN_STATUSES
+from ..transport.submission import is_message_id
 from .views import SAFE_ACTION, run_view
 
 
@@ -30,13 +31,39 @@ async def run_detail(request):
     run_id = request.match_info['id']
     if request.method == 'POST':
         return web.json_response(run_view(await rt.engine.cancel(run_id)))
-    return web.json_response(dict(run=run_view(rt.store.get_run(run_id)),
-                                  actions=[clean(a, SAFE_ACTION) for a in rt.store.list_actions(run_id)],
-                                  retractions=rt.store.run_retractions(run_id)))
+    prompt = rt.engine.mini_apps.details(run_id)
+    run = rt.store.get_run(run_id)
+    result = dict(run=run_view(run),
+                  actions=[clean(a, SAFE_ACTION) for a in rt.store.list_actions(run_id)],
+                  retractions=rt.store.run_retractions(run_id))
+    if prompt:
+        result['mini_app'] = prompt
+    if run['kind'] == 'monitor' and run['event'] and run['target'].startswith('-'):
+        channel = -int(run['target']) - 10**12
+        message = run['event'].get('message_id')
+        if channel > 0 and is_message_id(message):
+            result['source_url'] = f'https://t.me/c/{channel}/{message}'
+    return web.json_response(result)
+
+
+async def pending_apps(request):
+    prompts = request.app[RUNTIME].engine.mini_apps.pending()
+    return web.json_response({'items': [clean(item, {'run_id', 'task_name'}) for item in prompts]})
+
+
+async def open_app(request):
+    rt = request.app[RUNTIME]
+    data = await body(request)
+    exact(data, {'request_id'})
+    url = await rt.engine.mini_apps.open(request.match_info['id'], data.get('request_id'),
+                                         lambda: rt.auth.require(request))
+    return web.json_response({'url': url})
 
 
 
 routes = [
-    web.get('/api/runs', runs), web.get('/api/runs/{id}', run_detail),
+    web.get('/api/runs', runs), web.get('/api/runs/pending-apps', pending_apps),
+    web.get('/api/runs/{id}', run_detail),
+    web.post('/api/runs/{id}/open-app', open_app),
     web.post('/api/runs/{id}/cancel', run_detail),
 ]

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = '3.0.0-dev.2'
+VERSION = '3.0.0-dev.3'
 TASK_FIELDS = frozenset({
     'name', 'kind', 'account_id', 'target', 'enabled', 'schedule', 'steps',
     'match', 'reply',
@@ -128,6 +128,31 @@ def _match(value) -> dict:
     }
 
 
+def packet_rule(value, field='packet'):
+    """Only a monitor's bound button can initiate a conversation with a bot."""
+    rule = _object(value, field, {'mode', 'bot', 'timeout', 'join_text', 'questions', 'ai'})
+    mode = rule.get('mode')
+    if mode not in ('quiz', 'mini_app', 'auto'):
+        _invalid(f'{field}.mode', '请选择机器人答题、小程序抽奖或自动识别')
+    bot = _target(rule.get('bot'), f'{field}.bot')
+    if bot.startswith('-'):
+        _invalid(f'{field}.bot', '请填写领取机器人的 @用户名或正整数 ID')
+    timeout = _integer(rule.get('timeout', 30), f'{field}.timeout', 5)
+    if timeout > 300:
+        _invalid(f'{field}.timeout', '等待机器人回复的时间应为 5–300 秒')
+    questions = _integer(rule.get('questions', 1), f'{field}.questions', 1)
+    if questions > 3:
+        _invalid(f'{field}.questions', '每轮最多处理 3 道题')
+    join_text = _string(rule.get('join_text', '参与抽奖'), f'{field}.join_text', strip=True, maximum=120)
+    clean = dict(mode=mode, bot=bot, timeout=timeout, join_text=join_text, questions=questions)
+    ai = rule.get('ai', 'off')
+    if ai not in ('off', 'text', 'vision') or (ai != 'off' and mode == 'mini_app'):
+        _invalid(f'{field}.ai', '只有机器人答题和自动识别支持 AI 选择题')
+    if ai != 'off':
+        clean['ai'] = ai
+    return clean
+
+
 def validate_task(data: dict) -> dict:
     """Return a fresh, complete TaskDraft; never coerce booleans to numbers."""
     data = _object(data, '', TASK_FIELDS)
@@ -175,16 +200,31 @@ def validate_task(data: dict) -> dict:
         step_type = step.get('type')
         if not isinstance(step_type, str) or step_type not in STEP_TYPES:
             _invalid(f'{field}.type', '动作类型必须是 send、wait 或 click')
-        _object(step, field, {'type', 'seconds'} if step_type == 'wait' else {'type', 'text'})
         if step_type == 'wait':
+            _object(step, field, {'type', 'seconds', 'max_seconds'})
             seconds = _number(step.get('seconds'), f'{field}.seconds')
             if seconds > 3600:
                 _invalid(f'{field}.seconds', '单步等待最多为 3600 秒')
-            total_wait += seconds
-            clean_steps.append({'type': 'wait', 'seconds': seconds})
+            wait = {'type': 'wait', 'seconds': seconds}
+            if 'max_seconds' in step:
+                upper = _number(step['max_seconds'], f'{field}.max_seconds')
+                if not seconds <= upper <= 3600:
+                    _invalid(f'{field}.max_seconds', '最大等待时间须在最小值与 3600 秒之间')
+                wait['max_seconds'] = upper
+            total_wait += wait.get('max_seconds', seconds)
+            clean_steps.append(wait)
         else:
+            allowed = {'type', 'text'}
+            if kind == 'monitor' and step_type == 'click':
+                allowed.add('packet')
+            _object(step, field, allowed)
             maximum = 4096 if step_type == 'send' else 120
-            clean_steps.append({'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum)})
+            action = {'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum)}
+            if 'packet' in step:
+                if index != len(steps) - 1 or any(s['type'] != 'wait' for s in clean_steps):
+                    _invalid('steps', '红包流程只允许在入口按钮前添加等待步骤')
+                action['packet'] = packet_rule(step['packet'], f'{field}.packet')
+            clean_steps.append(action)
     if total_wait > 7200:
         _invalid('steps', '累计等待最多为 7200 秒')
     if kind != 'reply' and not any(step['type'] in {'send', 'click'} for step in clean_steps):
@@ -198,6 +238,8 @@ def validate_task(data: dict) -> dict:
                 _invalid(f'steps.{index}', '按钮签到需要先发送本次指令，再查找明确关联的 Bot 回复')
 
     match = _match(data.get('match', {}))
+    if clean_steps and 'packet' in clean_steps[-1] and match['buttons'] != [clean_steps[-1]['text']]:
+        _invalid('match.buttons', '红包匹配按钮与领取入口必须为同一个完整文字')
     reply = _object(data.get('reply', {}), 'reply', {'text', 'daily_limit', 'retract_after'})
     reply_text = _string(reply.get('text', ''), 'reply.text', empty=kind != 'reply', maximum=4096)
     daily_limit = _integer(reply.get('daily_limit', 1), 'reply.daily_limit', 1)

@@ -1,6 +1,9 @@
 import { Button, Field } from '../../components/ui'
 import { type EditorFields, ReplyFields, ScheduleFields } from './TaskFields'
 import { packetButton, type Preset } from './presets'
+import { SignSequence } from './SignSequence'
+import { PacketFlowFields } from './PacketFlowFields'
+import { useWorkbench } from '../../context'
 
 function Examples({ values, choose }: { values: string[]; choose: (value: string) => void }) {
   return (
@@ -15,17 +18,20 @@ function Examples({ values, choose }: { values: string[]; choose: (value: string
   )
 }
 
-export function PacketFields({ form, errors, update, change }: EditorFields) {
+export function PacketFields(fields: EditorFields) {
+  const { form, errors, update, change } = fields
+  const { settings } = useWorkbench()
   function setButton(text: string) {
     change(packetButton(form, text))
   }
   return (
     <>
+      <PacketFlowFields {...fields} aiSettings={settings?.ai} />
       <Field
         label="红包关键词"
         htmlFor="task-include"
         error={errors.include}
-        hint="从红包正文中挑固定的词。每行一个，包含任意一个即可。留空时只按其他条件判断。"
+        hint="按群里实际消息填写，例如「红包」或「抽奖」。每行一个，命中任意一个即可。留空表示正文不限。"
       >
         <textarea
           rows={2}
@@ -46,7 +52,10 @@ export function PacketFields({ form, errors, update, change }: EditorFields) {
           onChange={(event) => setButton(event.target.value)}
         />
       </Field>
-      <Examples values={['领取红包', '抢红包', '立即领取', '领取']} choose={setButton} />
+      <Examples
+        values={['领取红包', '抢红包', '立即领取', '领取', '参与抽奖']}
+        choose={setButton}
+      />
       <div className="form-grid">
         <Field
           label="指定发送者（可选）"
@@ -74,9 +83,6 @@ export function PacketFields({ form, errors, update, change }: EditorFields) {
           />
         </Field>
       </div>
-      <p className="rules-explainer">
-        只处理新消息和消息编辑。命中时尝试点击原消息中唯一的同名回调按钮一次。网页链接、跳转和答题红包需要手动操作。
-      </p>
     </>
   )
 }
@@ -104,25 +110,9 @@ export function GuidedRules({ preset, ...fields }: EditorFields & { preset: Pres
       </>
     )
 
-  function setCommand(text: string) {
-    update('steps', [{ ...form.steps[0], value: text }])
-  }
   return (
     <>
-      <Field
-        label="签到指令 *"
-        htmlFor="task-step-0"
-        error={errors['step-0']}
-        hint="看一下群公告，按平常在群里签到时的写法填写。不同群的指令可能不同。"
-      >
-        <textarea
-          value={form.steps[0].value}
-          rows={2}
-          placeholder="例如：签到 或 /checkin"
-          onChange={(event) => setCommand(event.target.value)}
-        />
-      </Field>
-      <Examples values={['签到', '/checkin', '/sign']} choose={setCommand} />
+      <SignSequence {...fields} />
       <ScheduleFields {...fields} />
       <p className="rules-explainer">
         首次测试可以关闭每日计划，启用后在任务详情里选择「执行一次」。有每日计划时，手动与定时签到共用当天的一次机会。

@@ -20,10 +20,18 @@ export interface Account {
   updated_at: string
   mode: Mode
 }
+export interface PacketRule {
+  mode: 'quiz' | 'mini_app' | 'auto'
+  ai?: 'off' | 'text' | 'vision'
+  bot: string
+  timeout: number
+  questions: number
+  join_text: string
+}
 export type Step =
   | { type: 'send'; text: string }
-  | { type: 'wait'; seconds: number }
-  | { type: 'click'; text: string }
+  | { type: 'wait'; seconds: number; max_seconds?: number }
+  | { type: 'click'; text: string; packet?: PacketRule }
 export interface TaskDraft {
   name: string
   kind: TaskKind
@@ -77,10 +85,23 @@ export interface Retraction {
   reason: string
   message_id: number
 }
+export interface AppPrompt {
+  opening?: boolean
+  run_id: string
+  task_name: string
+  request_id: string
+  bot: string
+  username: string
+  origin: string
+  telegram: boolean
+  expires_at: string
+}
 export interface RunDetail {
   run: Run
   actions: Action[]
   retractions: Retraction[]
+  mini_app?: AppPrompt
+  source_url?: string
 }
 export interface RunPreview {
   token: string
@@ -102,6 +123,7 @@ export interface QrChallenge {
   message?: string
 }
 export interface Settings {
+  ai?: { configured: boolean; host: string; model: string; vision: boolean; timeout: number }
   mode: Mode
   timezone: string
   telegram_configured: boolean

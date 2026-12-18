@@ -7,6 +7,7 @@ from aiohttp import web
 
 from ..http_support import RUNTIME, SESSION, body, exact, revision
 from ..models import DomainError, TASK_FIELDS, match_message
+from ..packets.arithmetic import choose_arithmetic_option
 from ..runs.views import run_view
 from .configuration import create_task, update_task
 from .views import task_view, task_views
@@ -109,6 +110,14 @@ def event_body(data):
     return text, buttons, sender
 
 
+async def simulate_quiz(request):
+    data = await body(request)
+    exact(data, {'text', 'buttons'})
+    text, buttons, _ = event_body(data)
+    selected = choose_arithmetic_option(text, buttons)
+    return web.json_response({'selected_button': selected})
+
+
 async def simulate_draft(request):
     """Check an unsaved rule with the same matcher as a saved task."""
     data = await body(request)
@@ -145,6 +154,7 @@ async def demo_event(request):
 routes = [
     web.get('/api/tasks', tasks), web.post('/api/tasks', tasks),
     web.post('/api/tasks/simulate', simulate_draft),
+    web.post('/api/tasks/simulate-quiz', simulate_quiz),
     web.patch('/api/tasks/{id}', change_task), web.delete('/api/tasks/{id}', change_task),
     web.post('/api/tasks/{id}/preview', preview), web.post('/api/tasks/{id}/run', run_task),
     web.post('/api/tasks/{id}/simulate', simulate), web.post('/api/demo/events', demo_event),

@@ -1,10 +1,12 @@
 import { newIdentifier } from './identifiers'
-import type { Step, Task, TaskDraft, TaskKind } from '../types'
+import type { PacketRule, Step, Task, TaskDraft, TaskKind } from '../types'
 import { lines } from './format'
 export interface StepInput {
   id: string
   type: Step['type']
   value: string
+  maxValue?: string
+  packet?: PacketRule
 }
 export interface TaskForm {
   name: string
@@ -47,6 +49,10 @@ export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'):
       id: newIdentifier(),
       type: step.type,
       value: step.type === 'wait' ? String(step.seconds) : step.text,
+      ...(step.type === 'wait' && step.max_seconds != null
+        ? { maxValue: String(step.max_seconds) }
+        : {}),
+      ...(step.type === 'click' && step.packet ? { packet: step.packet } : {}),
     })) ?? [{ id: newIdentifier(), type: 'send', value: '' }],
     include: task?.match.include.join(String.fromCharCode(10)) ?? '',
     exclude: task?.match.exclude.join(String.fromCharCode(10)) ?? '',
@@ -100,7 +106,12 @@ export function validateForm(form: TaskForm): Record<string, string> {
           Number(step.value) > 3600
         )
           errors[`step-${index}`] = '单步等待必须为 0 至 3600 秒，可填写小数。'
-        else totalWait += Number(step.value)
+        else {
+          const max = Number(step.maxValue?.trim() || step.value)
+          if (!Number.isFinite(max) || max < Number(step.value) || max > 3600)
+            errors[`step-${index}`] = '随机上限不能小于等待时间，且最多为 3600 秒。'
+          else totalWait += max
+        }
       } else if (!step.value.trim())
         errors[`step-${index}`] =
           step.type === 'send' ? '请填写发送内容。' : '请填写需要精确匹配的按钮文字。'
@@ -108,7 +119,7 @@ export function validateForm(form: TaskForm): Record<string, string> {
         errors[`step-${index}`] =
           step.type === 'send' ? '发送内容最多 4096 个字符。' : '按钮文字最多 120 个字符。'
     })
-    if (totalWait > 7200) errors.steps = '所有步骤的累计等待最多 7200 秒。'
+    if (totalWait > 7200) errors.steps = '累计等待最多 7200 秒，随机等待按上限计算。'
   }
   if (form.kind !== 'sign')
     for (const key of ['include', 'exclude', 'buttons'] as const) {
@@ -118,6 +129,17 @@ export function validateForm(form: TaskForm): Record<string, string> {
     }
   if (form.kind !== 'sign' && form.sender.trim() && !validTarget(form.sender))
     errors.sender = '指定发送者请用非零数字 ID 或 @用户名。'
+  const packet = form.steps.at(-1)?.packet
+  if (form.kind === 'monitor' && packet) {
+    if (!validTarget(packet.bot) || packet.bot.trim().startsWith('-'))
+      errors.packet_bot = '请填写领取机器人的 @用户名或正整数 ID。'
+    if (!Number.isInteger(packet.timeout) || packet.timeout < 5 || packet.timeout > 300)
+      errors.packet_timeout = '等待机器人回复的时间为 5 至 300 秒。'
+    if (!Number.isInteger(packet.questions) || packet.questions < 1 || packet.questions > 3)
+      errors.packet_questions = '每次处理 1 至 3 道题。'
+    if (!packet.join_text.trim() || [...packet.join_text.trim()].length > 120)
+      errors.packet_join_text = '请填写小程序入口的完整按钮文字，最多 120 个字符。'
+  }
   if (form.kind === 'reply') {
     if (!form.reply_text.trim()) errors.reply_text = '请填写回复内容。'
     else if ([...form.reply_text].length > 4096) errors.reply_text = '回复内容最多 4096 个字符。'
@@ -149,6 +171,25 @@ function validTarget(value: string) {
     return false
   }
 }
+function toStep(step: StepInput, kind: TaskKind): Step {
+  if (step.type === 'wait') {
+    const wait: Step = { type: 'wait', seconds: Number(step.value) }
+    if (step.maxValue?.trim()) wait.max_seconds = Number(step.maxValue)
+    return wait
+  }
+  if (kind === 'monitor' && step.type === 'click' && step.packet) {
+    return {
+      type: 'click',
+      text: step.value,
+      packet: {
+        ...step.packet,
+        bot: step.packet.bot.trim(),
+        join_text: step.packet.join_text.trim(),
+      },
+    }
+  }
+  return { type: step.type, text: step.value }
+}
 export function toDraft(form: TaskForm): TaskDraft {
   return {
     name: form.name.trim(),
@@ -160,14 +201,7 @@ export function toDraft(form: TaskForm): TaskDraft {
       form.kind === 'sign' && form.scheduled
         ? { time: form.time, timezone: form.timezone.trim() }
         : null,
-    steps:
-      form.kind === 'reply'
-        ? []
-        : form.steps.map((step) =>
-            step.type === 'wait'
-              ? { type: 'wait', seconds: Number(step.value) }
-              : { type: step.type, text: step.value },
-          ),
+    steps: form.kind === 'reply' ? [] : form.steps.map((step) => toStep(step, form.kind)),
     match:
       form.kind === 'sign'
         ? { include: [], exclude: [], buttons: [], sender: null }

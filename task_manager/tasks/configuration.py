@@ -4,6 +4,7 @@ import json
 import re
 
 from ..models import DomainError, TASK_FIELDS, validate_task
+from ..transport import GatewayRejected
 
 
 def creation_request(keys: list[str], draft: dict) -> tuple[str, str] | None:
@@ -25,6 +26,13 @@ async def resolve_fields(rt, draft, fields):
     if require_bot and draft['target'].startswith('-'):
         message = '群组签到请使用发送消息。签到后点击按钮仅支持与机器人私聊。'
         raise DomainError('invalid_sign_target', message, 422, {'target': message})
+    packet = draft['steps'][-1].get('packet') if draft['steps'] else None
+    if packet:
+        ai = packet.get('ai', 'off')
+        if ai != 'off' and (rt.ai is None or (ai == 'vision' and not rt.ai.vision)):
+            message = '当前 AI 答题服务不可用，请检查工作空间设置或选择本地算术。'
+            raise DomainError('ai_unavailable', message, 422,
+                              {f"steps.{len(draft['steps']) - 1}.packet.ai": message})
     if rt.settings.mode != 'live':
         return
     gateway = rt.gateway
@@ -38,6 +46,19 @@ async def resolve_fields(rt, draft, fields):
     if (target_changed or 'match' in fields) and draft['match']['sender']:
         sender = await gateway.resolve_target(account_id, draft['match']['sender'])
         fields['match'] = {**draft['match'], 'sender': sender}
+    if packet:
+        # Bind the bot to a stable Telegram user ID. Never follow a replacement
+        # account that acquired the same public username after configuration.
+        try:
+            packet['bot'] = await gateway.resolve_target(account_id, packet['bot'], require_bot=True)
+        except GatewayRejected as error:
+            message = '无法核实领取机器人，请检查机器人的 @用户名或 ID，确认账号可访问。'
+            raise DomainError('invalid_packet_bot', message, 422,
+                              {f"steps.{len(draft['steps']) - 1}.packet.bot": message}) from error
+        if packet['bot'] == fields.get('target', draft['target']):
+            message = '请选择发红包的群组，把领取机器人单独填入设置。'
+            raise DomainError('invalid_packet_target', message, 422, {'target': message})
+        fields['steps'] = draft['steps']
     if gateway.generation(account_id) != generation:
         raise DomainError('account_changed', '解析目标时账号连接已变化，请重新预览', 409)
 

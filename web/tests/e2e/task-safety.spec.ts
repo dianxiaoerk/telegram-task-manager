@@ -142,6 +142,7 @@ test('HTTP 环境缺少 randomUUID 时仍能添加步骤、重试创建和编辑
   expect(keys).toEqual([keys[0], keys[0]])
   expect(await readTasks()).toHaveLength(1)
   await page.getByRole('button', { name: '编辑配置' }).click()
+  await dialog.getByRole('button', { name: '高级步骤' }).click()
   const messages = dialog.getByLabel('消息内容', { exact: true })
   await expect(messages.first()).toHaveValue('/start')
   await expect(messages.nth(1)).toHaveValue('/second')

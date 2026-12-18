@@ -1,12 +1,22 @@
 import { useState } from 'react'
-import { Check, Clock3, MessageSquare, MousePointer2, Square } from 'lucide-react'
+import { Check, Clock3, ExternalLink, MessageSquare, MousePointer2, Square } from 'lucide-react'
 import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
 import { dateTime, kindLabel, triggerLabel } from '../../lib/format'
 import { useMutation, useResource } from '../../lib/hooks'
-import type { Run, RunDetail, RunStatus } from '../../types'
-import { Badge, Button, Dialog, ErrorNotice, Icon, Loading, Notice, RunBadge } from '../../components/ui'
+import type { AppPrompt, Run, RunDetail, RunStatus } from '../../types'
+import {
+  Badge,
+  Button,
+  Dialog,
+  ErrorNotice,
+  Icon,
+  Loading,
+  Notice,
+  RunBadge,
+} from '../../components/ui'
 import { RetractionReceipt } from './RetractionReceipt'
+import { MiniAppPrompt } from './MiniApps'
 
 const actionLabel: Record<string, string> = {
   send: '发送消息',
@@ -36,7 +46,9 @@ export function RunDetails({
   onClose: () => void
   onUpdated: () => void
 }) {
+  const [opening, setOpening] = useState<AppPrompt>()
   const resource = useResource<RunDetail>(`/runs/${endpointId(runId)}`)
+  const prompt = opening ?? resource.data?.mini_app
   const mutation = useMutation()
   const { notify } = useWorkbench()
   const run = resource.data?.run
@@ -47,7 +59,7 @@ export function RunDetails({
       eyebrow={run ? run.task_name : 'RUN DETAILS'}
       onClose={onClose}
       wide
-      closeDisabled={mutation.busy}
+      closeDisabled={mutation.busy || !!opening}
     >
       <div className="dialog-body">
         <ErrorNotice error={resource.error} retry={resource.refresh} />
@@ -88,7 +100,17 @@ export function RunDetails({
                 <dd>{dateTime(run.finished_at, { second: '2-digit' })}</dd>
               </div>
             </dl>
-            {run.reason && (
+            {prompt && !confirmCancel && (
+              <MiniAppPrompt
+                prompt={prompt}
+                onOpening={(busy) => setOpening(busy ? prompt : undefined)}
+                onChange={() => {
+                  resource.refresh()
+                  onUpdated()
+                }}
+              />
+            )}
+            {run.reason && !resource.data?.mini_app && (
               <Notice
                 tone={run.status === 'failed' || run.status === 'unknown' ? 'warning' : 'info'}
               >
@@ -103,10 +125,20 @@ export function RunDetails({
                 服务无法确定远端结果，因此没有自动重试。请先核对结果，再决定下一步操作。
               </Notice>
             )}
+            {resource.data?.source_url && (
+              <a
+                className="text-link"
+                href={resource.data.source_url}
+                rel="noreferrer"
+                target="_blank"
+              >
+                在 Telegram 查看原消息 <Icon icon={ExternalLink} size={15} />
+              </a>
+            )}
             <div className="section-heading">
               <div>
                 <h3>逐步动作</h3>
-                <p>动作意图先记录，再向远端提交。</p>
+                <p>按执行顺序查看发送、等待和点击的结果。</p>
               </div>
               <Badge>{resource.data?.actions.length ?? 0} 个动作</Badge>
             </div>
@@ -146,7 +178,9 @@ export function RunDetails({
                                   : 'neutral'
                           }
                         >
-                          {actionStatus[action.status] || action.status}
+                          {action.status === 'sending' && action.type === 'wait'
+                            ? '等待中'
+                            : actionStatus[action.status] || action.status}
                         </Badge>
                       </div>
                       <p>{action.reason || '没有补充信息'}</p>
@@ -203,14 +237,17 @@ export function RunDetails({
         )}
       </div>
       <div className="dialog-footer">
-        <Button onClick={onClose} disabled={mutation.busy}>
+        <Button onClick={onClose} disabled={mutation.busy || !!opening}>
           关闭
         </Button>
-        {run && (['queued', 'running'] as RunStatus[]).includes(run.status) && !confirmCancel && (
-          <Button icon={Square} onClick={() => setConfirmCancel(true)}>
-            取消后续动作
-          </Button>
-        )}
+        {run &&
+          !opening &&
+          (['queued', 'running'] as RunStatus[]).includes(run.status) &&
+          !confirmCancel && (
+            <Button icon={Square} onClick={() => setConfirmCancel(true)}>
+              取消后续动作
+            </Button>
+          )}
       </div>
     </Dialog>
   )

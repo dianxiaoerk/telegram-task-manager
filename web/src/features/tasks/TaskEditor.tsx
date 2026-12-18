@@ -10,6 +10,7 @@ import { TaskSummary } from './TaskSummary'
 import { AccountPrompt } from './TaskPresets'
 import { TargetPicker, type TargetChoice } from './TargetPicker'
 import { GuidedRules, PacketFields } from './GuidedRules'
+import { SignSequence, supportsSignSequence } from './SignSequence'
 import { KindPicker, MatchFields, ReplyFields, ScheduleFields, StepFields } from './TaskFields'
 import { DraftTrial } from './MessageSample'
 import { isPacketTask, presets, type Preset } from './presets'
@@ -55,18 +56,21 @@ export function TaskEditor({
     save,
     choosing,
   } = editor
-  const fields = { form, update, change, errors }
+  const [batchOpen, setBatchOpen] = useState(false)
+  const fields = { form, update, change, errors, onBatchChange: setBatchOpen }
   const account = accounts.find((item) => item.id === form.account_id)
   const [selected, setSelected] = useState<TargetChoice>()
   const choice =
     selected?.accountId === form.account_id && selected.id === form.target ? selected : undefined
   const [dismissed, setDismissed] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const simpleSign =
+    task?.kind === 'sign' && form.kind === 'sign' && !advanced && supportsSignSequence(form.steps)
   const linked =
     task &&
     form.kind === 'monitor' &&
     !advanced &&
-    isPacketTask(task) &&
+    (isPacketTask(task) || form.steps[0]?.packet) &&
     form.steps.length === 1 &&
     form.steps[0].type === 'click' &&
     form.buttons.trim() === form.steps[0].value
@@ -161,6 +165,10 @@ export function TaskEditor({
     >
       <form
         onSubmit={(event) => {
+          if (batchOpen) {
+            event.preventDefault()
+            return
+          }
           openPreview(event)
           requestAnimationFrame(() => errorSummary.current?.focus())
         }}
@@ -245,7 +253,7 @@ export function TaskEditor({
                   」监听同一对话。如果两项规则同时命中，同一条消息只会触发其中一项。
                 </Notice>
               )}
-              {preview.kind !== 'sign' && <DraftTrial rule={preview.match} />}
+              {preview.kind !== 'sign' && <DraftTrial task={preview} />}
               {missingAccount && (
                 <Notice tone="warning">原账号已不可用，请返回编辑选择其他账号。</Notice>
               )}
@@ -321,7 +329,7 @@ export function TaskEditor({
                         {account?.name} →{' '}
                         <strong>{choice?.title || normalizeTarget(form.target)}</strong>
                       </span>
-                      <Button variant="ghost" onClick={editor.editDestination}>
+                      <Button variant="ghost" disabled={batchOpen} onClick={editor.editDestination}>
                         更换对话
                       </Button>
                     </div>
@@ -333,13 +341,30 @@ export function TaskEditor({
                 )
               ) : (
                 <>
-                  {linked ? (
+                  {simpleSign ? (
                     <section className="form-section">
                       <div className="form-section-title">
-                        <h3>匹配并点击按钮</h3>
-                        <Button variant="ghost" onClick={() => setAdvanced(true)}>
-                          分别编辑条件和步骤
+                        <h3>签到消息和间隔</h3>
+                        <Button
+                          variant="ghost"
+                          disabled={batchOpen}
+                          onClick={() => setAdvanced(true)}
+                        >
+                          高级步骤
                         </Button>
+                      </div>
+                      <SignSequence {...fields} />
+                      <ScheduleFields {...fields} />
+                    </section>
+                  ) : linked ? (
+                    <section className="form-section">
+                      <div className="form-section-title">
+                        <h3>红包与抽奖</h3>
+                        {!form.steps[0].packet && (
+                          <Button variant="ghost" onClick={() => setAdvanced(true)}>
+                            分别编辑条件和步骤
+                          </Button>
+                        )}
                       </div>
                       <PacketFields {...fields} />
                     </section>
@@ -380,6 +405,7 @@ export function TaskEditor({
           )}
         </div>
         <TaskEditorActions
+          batchOpen={batchOpen}
           reviewing={!!preview}
           choosing={choosing}
           busy={busy}

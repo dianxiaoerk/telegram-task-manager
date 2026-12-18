@@ -173,6 +173,91 @@ test('红包预设只填一处按钮，保存前试算，实际模拟事件只�
   await expect(page.getByRole('dialog', { name: '执行详情' })).toContainText('已提交')
 })
 
+test('多条签到按行导入，随机间隔与多行单条保存、回读和执行一致', async ({ page }) => {
+  const { start, dialog, button, tasks } = await workspace(page)
+  await start('群组签到')
+  await dialog.getByText('每天在指定时间运行').click()
+  await dialog.getByLabel('签到指令 *').fill('签到\n早上好')
+  await button('按行导入').click()
+  await dialog.getByLabel('每行一条消息').fill('/checkin\n打卡')
+  await expect(button('预览任务摘要')).toHaveCount(0)
+  await dialog.getByLabel('新增间隔（秒）', { exact: true }).fill('0.05')
+  await dialog.getByLabel('新增间隔随机上限（秒）').fill('0.15')
+  await button('追加 2 条消息').click()
+  await dialog.getByLabel('第 3 条前间隔随机上限（秒）').fill('')
+  await dialog.getByLabel('第 3 条前间隔（秒）', { exact: true }).fill('0.2')
+  await dialog.getByLabel('首条前延迟', { exact: true }).check()
+  await dialog.getByLabel('首条前延迟（秒）', { exact: true }).fill('0.1')
+  await button('预览任务摘要').click()
+  await expect(dialog.getByText('按顺序发送 3 条消息')).toBeVisible()
+  await expect(dialog.getByText('随机等待 0.05–0.15 秒')).toBeVisible()
+  await dialog.getByLabel('保存后启用').check()
+  await button('保存并启用').click()
+  await expect(dialog).toHaveCount(0)
+  const [task] = await tasks()
+  expect(task.steps).toEqual([
+    { type: 'wait', seconds: 0.1 },
+    { type: 'send', text: '签到\n早上好' },
+    { type: 'wait', seconds: 0.05, max_seconds: 0.15 },
+    { type: 'send', text: '/checkin' },
+    { type: 'wait', seconds: 0.2 },
+    { type: 'send', text: '打卡' },
+  ])
+  const detail = page.locator('.task-detail')
+  await detail.getByRole('button', { name: '编辑配置' }).click()
+  await expect(dialog.getByLabel('第 2 条前间隔随机上限（秒）')).toHaveValue('0.15')
+  await expect(dialog.getByLabel('第 1 条消息 *')).toHaveValue('签到\n早上好')
+  await button('取消').click()
+  await detail.getByRole('button', { name: '执行一次' }).click()
+  await button('确认执行').click()
+  await expect(dialog.locator('.action-timeline li')).toHaveCount(6)
+  await expect(dialog.locator('.action-timeline li').last()).toContainText('已提交')
+})
+
+test('机器人答题预设验证、试算、修改按钮以及小程序模式切换', async ({ page }) => {
+  const { start, dialog, button, tasks } = await workspace(page)
+  await start('群组抢红包')
+  await dialog.getByRole('radio', { name: '机器人答题' }).check()
+  await button('预览任务摘要').click()
+  await expect(dialog.locator('#task-packet_bot')).toHaveAttribute('aria-invalid', 'true')
+  await dialog.locator('#task-packet_bot').fill('@test_packet_bot')
+  await dialog.getByLabel('答题上限').selectOption('2')
+  await dialog.getByLabel('领取按钮文字 *').fill('抢一个')
+  await button('预览任务摘要').click()
+  await dialog.getByText('试算机器人题目').click()
+  await button('试算答案').click()
+  await expect(dialog.getByText('会选择「B. 27」')).toBeVisible()
+  await dialog.getByLabel('选项按钮（每行一个）').fill('27\n27')
+  await button('试算答案').click()
+  await expect(dialog.getByText(/无法确定唯一答案/)).toBeVisible()
+  expect(await tasks()).toHaveLength(0)
+  await button('保存为停用').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await tasks())[0].steps).toMatchObject([
+    {
+      type: 'click',
+      text: '抢一个',
+      packet: { bot: '@test_packet_bot', mode: 'quiz', questions: 2 },
+    },
+  ])
+  await page.locator('.task-detail').getByRole('button', { name: '编辑配置' }).click()
+  await expect(dialog.getByRole('radio', { name: '机器人答题' })).toBeChecked()
+  await dialog.getByRole('radio', { name: '小程序抽奖' }).check()
+  await dialog.locator('#task-packet_join_text').fill('🎁 立即参与')
+  await dialog.locator('#task-packet_timeout').fill('45')
+  await button('预览任务摘要').click()
+  await expect(dialog.getByText(/查找「🎁 立即参与」/)).toBeVisible()
+  await button('确认保存').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await tasks())[0].steps).toMatchObject([
+    {
+      type: 'click',
+      text: '抢一个',
+      packet: { bot: '@test_packet_bot', mode: 'mini_app', timeout: 45, join_text: '🎁 立即参与' },
+    },
+  ])
+})
+
 test('选择目标后切换账号须重新选群，找不到群可用公开群链接', async ({ page }) => {
   const { start, dialog, button, tasks, account } = await workspace(page)
   await start('关键词回复')

@@ -4,6 +4,7 @@ import { Button } from '../../components/ui'
 
 export function TaskEditorActions({
   reviewing,
+  batchOpen,
   busy,
   blocked,
   onBack,
@@ -14,6 +15,7 @@ export function TaskEditorActions({
   onEnable,
 }: {
   reviewing: boolean
+  batchOpen: boolean
   busy: boolean
   blocked: boolean
   onBack: () => void
@@ -37,7 +39,7 @@ export function TaskEditorActions({
       >
         {reviewing ? '返回编辑' : '取消'}
       </Button>
-      {previous && (
+      {previous && !batchOpen && (
         <Button icon={ArrowLeft} disabled={busy} onClick={previous}>
           上一步
         </Button>
@@ -53,7 +55,11 @@ export function TaskEditorActions({
           保存后启用
         </label>
       )}
-      {reviewing ? (
+      {batchOpen ? (
+        <span role="status" className="batch-hint">
+          请先应用或取消批量设置
+        </span>
+      ) : reviewing ? (
         <Button
           key="save"
           variant="primary"

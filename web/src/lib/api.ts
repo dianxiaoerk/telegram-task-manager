@@ -39,7 +39,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const timeout = setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, 15_000)
+  }, path === '/ai/test' ? 65_000 : 15_000)
   try {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'

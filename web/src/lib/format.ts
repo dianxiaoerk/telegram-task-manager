@@ -47,9 +47,12 @@ export function timeOnly(value?: string | null) {
   }).format(date)
 }
 export function stepLabel(step: Step) {
-  return step.type === 'wait'
-    ? `等待 ${step.seconds} 秒`
-    : `${step.type === 'send' ? '发送' : '点击按钮'}「${step.text}」`
+  if (step.type === 'wait')
+    return step.max_seconds != null && step.max_seconds > step.seconds
+      ? `随机等待 ${step.seconds}–${step.max_seconds} 秒`
+      : `等待 ${step.seconds} 秒`
+  if (step.type === 'click' && step.packet) return `处理入口「${step.text}」`
+  return `${step.type === 'send' ? '发送' : '点击按钮'}「${step.text}」`
 }
 export function lines(text: string) {
   return text

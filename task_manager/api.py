@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 import logging
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from aiohttp import web
@@ -11,6 +12,7 @@ from .auth import COOKIE
 from .gateway import GatewayRejected
 from .http_support import RUNTIME, SESSION, body, exact
 from .models import DomainError, VERSION
+from .packets.diagnostics import test_ai
 from .runs import routes as runs
 from .runs.views import run_view
 from .runtime import Runtime
@@ -129,7 +131,10 @@ async def settings_view(request):
     rt = request.app[RUNTIME]
     return web.json_response(dict(mode=rt.settings.mode, timezone=rt.settings.timezone,
         telegram_configured=bool(rt.settings.api_id and rt.settings.api_hash),
-        capabilities=dict(qr_login=True, live_execution=rt.settings.mode == 'live', ai=False, bot_management=False, backup=False),
+        ai=dict(configured=rt.ai is not None, host=urlsplit(rt.ai.base_url).hostname if rt.ai else '',
+                model=rt.ai.model if rt.ai else '', timeout=rt.settings.ai_timeout,
+                vision=bool(rt.ai and rt.ai.vision)),
+        capabilities=dict(qr_login=True, live_execution=rt.settings.mode == 'live', ai=rt.ai is not None, bot_management=False, backup=False),
         storage=dict(engine='sqlite', schema_version=rt.store.schema_version)))
 
 
@@ -174,6 +179,7 @@ def create_app(settings, gateway=None):
         web.get('/api/health', health), web.get('/api/overview', overview),
         *accounts.routes, *tasks.routes, *runs.routes,
         web.get('/api/settings', settings_view),
+        web.post('/api/ai/test', test_ai),
         web.get('/{path:.*}', static),
     ])
     return app

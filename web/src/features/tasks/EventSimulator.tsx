@@ -3,6 +3,8 @@ import { FlaskConical, Send } from 'lucide-react'
 import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
 import { SampleInputs, SampleResult, useMessageSample } from './MessageSample'
+import { packetOf } from './presets'
+import { QuizTrial } from './QuizTrial'
 import { navigate, useMutation } from '../../lib/hooks'
 import type { MatchResult, Run, Task } from '../../types'
 import { Button, Dialog, ErrorNotice, Field, Notice } from '../../components/ui'
@@ -23,6 +25,7 @@ export function EventSimulator({
   const [invalid, setInvalid] = useState('')
   const mutation = useMutation()
   const demo = session.mode === 'demo'
+  const packet = packetOf(task)
   const reset = () => {
     setResult(undefined)
     setEventResult(undefined)
@@ -85,14 +88,15 @@ export function EventSimulator({
         <div className="dialog-body">
           <Notice>
             试算仅检查已保存的匹配规则。
-            {demo
+            {demo && !packet
               ? '投递虚拟消息会在演示客户端中触发任务，不会访问真实 Telegram。'
               : '试算不会发送真实消息。'}
           </Notice>
+          {packet && packet.mode !== 'mini_app' && <QuizTrial />}
           <ErrorNotice error={mutation.error} />
           <fieldset disabled={mutation.busy} className="flat-fieldset">
             <SampleInputs sample={sample} rule={task.match} reset={reset} />
-            {demo && (
+            {demo && !packet && (
               <Field
                 label="虚拟消息 ID（可选）"
                 htmlFor="sim-message-id"
@@ -142,7 +146,7 @@ export function EventSimulator({
           <Button type="submit" icon={FlaskConical} busy={mutation.busy}>
             只试算匹配
           </Button>
-          {demo && (
+          {demo && !packet && (
             <Button
               variant="primary"
               icon={Send}

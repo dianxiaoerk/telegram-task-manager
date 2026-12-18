@@ -2,7 +2,7 @@ import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
 import { kindLabel, stepLabel } from '../../lib/format'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
-import { isPacketTask } from './presets'
+import { flowNames, isPacketTask, packetOf } from './presets'
 export function TaskSummary({
   task,
   accounts,
@@ -13,6 +13,8 @@ export function TaskSummary({
   targetTitle?: string
 }) {
   const account = accounts.find((item) => item.id === task.account_id)
+  const packet = packetOf(task)
+  const messages = task.steps.filter((step) => step.type === 'send').length
   return (
     <div className="task-summary">
       <div className="summary-title">
@@ -69,6 +71,32 @@ export function TaskSummary({
           <p>{task.match.sender ? `只匹配来自 ${task.match.sender} 的消息。` : '不限发送者。'}</p>
         </div>
       )}
+      {packet && (
+        <div className="summary-rule">
+          <h4>{flowNames[packet.mode]}</h4>
+          <p>
+            仅跟进机器人 {packet.bot}，最多等待 {packet.timeout} 秒。
+          </p>
+          <p>遇到匹配的启动链接时，向该机器人发送带活动参数的 /start 指令。</p>
+          {packet.mode !== 'mini_app' && (
+            <p>最多处理 {packet.questions} 道选择题。普通算术优先在本地计算。</p>
+          )}
+          {(packet.ai === 'text' || packet.ai === 'vision') && (
+            <p>
+              第三方 AI 将收到本轮普通活动题的题干、选项
+              {packet.ai === 'vision' ? '和符合条件的题图' : ''}。模型选出唯一选项时会自动点击。
+            </p>
+          )}
+          {packet.mode !== 'quiz' && (
+            <p>查找「{packet.join_text}」按钮。遇到小程序时，在执行详情中确认打开。</p>
+          )}
+        </div>
+      )}
+      {task.kind === 'sign' && messages > 1 && (
+        <div className="summary-rule">
+          <h4>按顺序发送 {messages} 条消息</h4>
+        </div>
+      )}
       {task.kind === 'reply' ? (
         <div className="summary-rule">
           <h4>回复内容</h4>
@@ -95,7 +123,7 @@ export function TaskSummary({
                 }
                 size={16}
               />
-              <span>{stepLabel(step)}</span>
+              <span className="pre-wrap">{stepLabel(step)}</span>
             </li>
           ))}
         </ol>

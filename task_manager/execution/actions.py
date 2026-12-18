@@ -76,6 +76,39 @@ class ActionExecutor:
             raise asyncio.CancelledError
         return message_id if step['type'] == 'send' else last_sent
 
+    async def packet_action(self, run_id, index, kind, reason, operation, guard):
+        """Give each packet RPC its own durable intent, including private actions."""
+        async with self._slots:
+            guard()
+            action = self.store.begin_action(run_id, index, kind)
+            if not action.get('created', True):
+                raise ActionStopped('unknown', '已有领取动作记录，未重复提交')
+            try:
+                async with asyncio.timeout(15):
+                    message_id, response = await operation()
+            except asyncio.CancelledError:
+                # The gateway converts cancellation inside a mutating RPC to
+                # GatewayUncertain. Only preparation can be cancelled cleanly.
+                self._stop(action, 'cancelled', '提交前已取消')
+            except TimeoutError:
+                self._stop(action, 'failed', '提交前复核超时，未执行该动作')
+            except DomainError as error:
+                self._stop(action, 'cancelled', error.message)
+            except GatewayRejected as error:
+                self._stop(action, 'failed', error.message)
+            except Exception:
+                self._stop(action, 'unknown', '机器人请求结果不确定，请核对后再操作')
+        completion = {'message_id': message_id}
+        try:
+            cancelled = await self._commit_known_completion(action['id'], completion, reason)
+        except (Exception, asyncio.CancelledError) as error:
+            self._best_effort_action(action['id'], completion)
+            raise ActionStopped('unknown', '机器人动作记录无法保存，请核对本次操作') from error
+        if cancelled:
+            raise asyncio.CancelledError
+        guard()
+        return response
+
     def _stop(self, action, status, reason):
         try:
             self.store.finish_action(action['id'], status, reason)
@@ -84,14 +117,14 @@ class ActionExecutor:
             raise ActionStopped('unknown', '动作记录无法保存，请核对，不会自动重发') from error
         raise ActionStopped(status, reason)
 
-    async def _commit_known_completion(self, action_id, completion):
+    async def _commit_known_completion(self, action_id, completion, reason='动作接口已返回'):
         # Retry the local transaction, never the successful external action.
         async def commit():
             for delay in (0, .02, .1):
                 if delay:
                     await asyncio.sleep(delay)
                 try:
-                    self.store.finish_action(action_id, 'submitted', '动作接口已返回', **completion)
+                    self.store.finish_action(action_id, 'submitted', reason, **completion)
                     return
                 except Exception:
                     if delay == .1:

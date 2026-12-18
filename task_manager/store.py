@@ -354,8 +354,9 @@ class Store:
                 event_target = event_target or task['target']
                 prior = conn.execute(
                     'SELECT r.* FROM events e JOIN runs r ON r.id = e.run_id '
-                    'WHERE e.account_id = ? AND e.target = ? AND e.message_id = ? AND e.task_id = ?',
-                    (account['id'], event_target, event_message_id, task_id),
+                    'WHERE e.account_id = ? AND e.target = ? AND e.message_id = ? '
+                    "AND (e.task_id = ? OR (r.kind = 'monitor' AND ? = 'monitor' AND r.target != e.target))",
+                    (account['id'], event_target, event_message_id, task_id, task['kind']),
                 ).fetchone()
                 if prior is not None:
                     return self._run_row(prior), False
@@ -386,6 +387,23 @@ class Store:
     def get_run(self, id) -> dict:
         with self._transaction() as conn:
             return self._run(conn, id)
+
+    def reserve_packet_reply(self, run_id, bot_id, message_id):
+        """Share event ownership with monitor tasks without storing private text."""
+        with self._transaction(write=True) as conn:
+            run = self._run(conn, run_id)
+            if run['status'] != 'running' or run['kind'] != 'monitor':
+                return False
+            self._check_run_configuration(conn, run)
+            key = (run['account_id'], bot_id, message_id)
+            previous = conn.execute(
+                'SELECT e.run_id FROM events e JOIN runs r ON r.id=e.run_id '
+                "WHERE e.account_id=? AND e.target=? AND e.message_id=? AND r.kind='monitor'", key,
+            ).fetchone()
+            if previous:
+                return previous['run_id'] == run_id
+            conn.execute('INSERT INTO events VALUES (?, ?, ?, ?, ?)', (*key, run['task_id'], run_id))
+            return True
 
     def update_pending_event(self, id, event: dict) -> bool:
         """Persist the newest source message used by queued or running work."""
@@ -475,6 +493,11 @@ class Store:
             conn.execute('UPDATE runs SET status = ?, reason = ?, started_at = ?, finished_at = ? WHERE id = ?',
                          (status, reason, started_at, finished_at, id))
             return self._run(conn, id)
+
+    def run_progress(self, id, reason):
+        """Update the visible stage without reopening a terminal run."""
+        with self._transaction(write=True) as conn:
+            conn.execute("UPDATE runs SET reason=? WHERE id=? AND status='running'", (reason, id))
 
     def _check_run_configuration(self, conn, run):
         try:

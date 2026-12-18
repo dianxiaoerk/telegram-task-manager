@@ -1,15 +1,6 @@
-import {
-  Bot,
-  Cable,
-  Database,
-  Globe2,
-  HardDrive,
-  Info,
-  QrCode,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react'
+import { Bot, Cable, Database, Globe2, HardDrive, Info, QrCode, ShieldCheck } from 'lucide-react'
 import { useWorkbench } from '../context'
+import { AISettings } from '../features/tasks/AISettings'
 import { useResource } from '../lib/hooks'
 import { Badge, Empty, ErrorNotice, Icon, Loading, Notice, SectionHeading } from '../components/ui'
 export function SettingsPage() {
@@ -35,12 +26,6 @@ export function SettingsPage() {
           : '使用已连接的 Telegram 账号执行任务。',
     },
     {
-      key: 'ai' as const,
-      title: 'AI 辅助',
-      icon: Sparkles,
-      description: '当前服务尚未提供此能力。',
-    },
-    {
       key: 'bot_management' as const,
       title: 'Bot 管理',
       icon: Bot,
@@ -58,7 +43,7 @@ export function SettingsPage() {
       <div className="page-heading">
         <div>
           <h1>工作空间设置</h1>
-          <p>查看时区、Telegram 连接和可用功能。</p>
+          <p>查看运行环境、Telegram 连接和 AI 答题配置。</p>
         </div>
         <Badge>只读配置</Badge>
       </div>
@@ -71,6 +56,7 @@ export function SettingsPage() {
         )
       ) : (
         <div className="settings-layout">
+          <AISettings settings={settings} sessionMode={session.mode} stale={!!settingsError} />
           <section className="panel settings-panel">
             <SectionHeading title="运行环境" children="这些信息来自当前连接的服务。" />
             <dl className="settings-facts">

@@ -18,6 +18,12 @@ log = logging.getLogger(__name__)
 class Runtime:
     def __init__(self, settings, gateway=None):
         self.settings = settings
+        self.ai = None
+        self.ai_testing = False
+        if settings.mode == 'live' and settings.ai_base and settings.ai_model and settings.ai_key:
+            from .packets.ai import AIProvider
+            self.ai = AIProvider(settings.ai_base, settings.ai_model, settings.ai_key,
+                                 settings.ai_timeout, settings.ai_vision)
         self.store = None
         self.gateway = gateway
         self.engine = None
@@ -53,7 +59,7 @@ class Runtime:
                 else:
                     self.gateway = TelethonGateway(settings.api_id, settings.api_hash, settings.data_dir / 'sessions')
             self.connections = AccountConnections(self.store, self.gateway, settings.data_dir / 'sessions')
-            self.engine = Engine(self.store, self.gateway, timezone=settings.timezone)
+            self.engine = Engine(self.store, self.gateway, timezone=settings.timezone, ai=self.ai)
             if hasattr(self.gateway, 'event_handler'):
                 self.gateway.event_handler = self.engine.handle_event
             self.qr = QrManager(self.store, self.gateway, settings.data_dir / 'sessions', mode=settings.mode)

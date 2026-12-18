@@ -5,12 +5,12 @@ import type { TaskDraft } from '../../types'
 export const presets = {
   sign: {
     title: '群组签到',
-    description: '每天定时发送签到指令，也可以手动执行。',
+    description: '按顺序发一条或多条消息，逐条设置间隔和每日计划。',
     action: '设置签到',
   },
   packet: {
     title: '群组抢红包',
-    description: '识别群里的红包消息，点击指定的领取按钮。',
+    description: '直接领取、机器人算术答题，或确认打开抽奖小程序。',
     action: '设置抢红包',
   },
   reply: {
@@ -45,7 +45,7 @@ export function presetForm(preset: Preset, accountId: string, timezone: string):
 export function packetButton(form: TaskForm, label: string) {
   return {
     buttons: label,
-    steps: [{ id: form.steps[0].id, type: 'click' as const, value: label.trim() }],
+    steps: [{ ...form.steps[0], type: 'click' as const, value: label.trim() }],
   }
 }
 
@@ -61,10 +61,18 @@ export function hasLinkedButton(task: TaskDraft) {
 }
 
 export function isPacketTask(task: TaskDraft) {
+  if (task.kind === 'monitor' && packetOf(task)) return true
   return (
     hasLinkedButton(task) &&
     [task.name, ...task.match.include, ...task.match.buttons].some((value) =>
       value.includes('红包'),
     )
   )
+}
+
+export const flowNames = { quiz: '机器人答题', mini_app: '小程序抽奖', auto: '自动识别' }
+
+export function packetOf(task: TaskDraft) {
+  const final = task.steps.at(-1)
+  return final?.type === 'click' ? final.packet : undefined
 }

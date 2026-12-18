@@ -8,7 +8,7 @@ import type { useTaskEditor } from './useTaskEditor'
 export type EditorFields = Pick<
   ReturnType<typeof useTaskEditor>,
   'form' | 'update' | 'change' | 'errors'
->
+> & { onBatchChange?: (open: boolean) => void }
 
 export function KindPicker({ form, update }: EditorFields) {
   return (
@@ -200,7 +200,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
       <p className="section-help">
         依次添加消息、等待或点击，最多 20 步。
         {form.kind === 'sign'
-          ? '群组签到通常只需发送一条消息。点击仅适用于私聊机器人明确回复本次指令的按钮。'
+          ? '每个发送步骤各发一条消息，可在两条之间添加等待。点击仅适用于私聊机器人明确回复本次指令的按钮。'
           : '点击只作用于触发消息上文字完全相同且唯一的回调按钮。'}
       </p>
       {errors.steps && (
@@ -228,6 +228,8 @@ export function StepFields({ form, update, errors }: EditorFields) {
                             ...item,
                             type: event.target.value as typeof step.type,
                             value: '',
+                            maxValue: undefined,
+                            packet: undefined,
                           }
                         : item,
                     ),
@@ -277,6 +279,26 @@ export function StepFields({ form, update, errors }: EditorFields) {
                   />
                 )}
               </Field>
+              {step.type === 'wait' && (
+                <Field label="随机上限（秒）" htmlFor={`task-max-${index}`}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={3600}
+                    step="any"
+                    placeholder="留空固定"
+                    value={step.maxValue ?? ''}
+                    onChange={(event) =>
+                      update(
+                        'steps',
+                        form.steps.map((item, at) =>
+                          at === index ? { ...item, maxValue: event.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                </Field>
+              )}
             </div>
             <div className="step-edit-actions">
               <Button

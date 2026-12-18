@@ -9,6 +9,8 @@ import { activeTaskConflicts, mergeTaskForms, taskPatch } from './taskChanges'
 import { presetForm, type Preset } from './presets'
 
 function fieldKey(key: string) {
+  const packet = /^steps[.]\d+[.]packet[.](\w+)/.exec(key)
+  if (packet) return 'packet_' + packet[1]
   const step = /^steps[.](\d+)/.exec(key)
   if (step) return `step-${step[1]}`
   if (key.startsWith('match.')) return key.split('.')[1]
@@ -66,7 +68,8 @@ export function useTaskEditor(
       if ('kind' in fields) return {}
       for (const key of Object.keys(fields)) delete next[key]
       if ('steps' in fields) {
-        for (const key of Object.keys(next)) if (key.startsWith('step-')) delete next[key]
+        for (const key of Object.keys(next))
+          if (key.startsWith('step-') || key.startsWith('packet_')) delete next[key]
       }
       delete next.form
       return next

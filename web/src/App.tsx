@@ -37,6 +37,7 @@ import { RunsPage } from './pages/Runs'
 import { SettingsPage } from './pages/Settings'
 import { presetNames, presets } from './features/tasks/presets'
 import { presetIcons } from './features/tasks/TaskPresets'
+import { PendingApps } from './features/runs/MiniApps'
 
 const nav = [
   { page: 'overview' as Page, name: '工作概览', short: '概览', icon: LayoutGrid },
@@ -415,6 +416,7 @@ function Workspace({
           </header>
           <main className="main-content" id="main-content" tabIndex={-1} ref={main}>
             <ErrorNotice error={logoutError} />
+            {session.mode === 'live' && <PendingApps />}
             {route.page === 'overview' ? (
               <OverviewPage />
             ) : route.page === 'tasks' ? (

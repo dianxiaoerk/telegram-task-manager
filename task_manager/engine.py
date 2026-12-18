@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
+import random
 from zoneinfo import ZoneInfo
 
 from .execution.actions import ActionExecutor, ActionStopped
@@ -11,6 +12,8 @@ from .execution.dispatch import RunQueue
 from .execution.events import matches, refresh_pending
 from .execution.retractions import retract_due
 from .models import DomainError
+from .packets.mini_apps import MiniApps
+from .packets.workflow import PacketFlows
 from .store import TERMINAL
 from .tasks.schedule import due_key, sign_key
 
@@ -19,10 +22,12 @@ log = logging.getLogger(__name__)
 
 class Engine:
     def __init__(self, store, gateway, concurrency=4, retraction_timeout=20, *,
-                 max_pending=256, timezone='Asia/Shanghai'):
+                 max_pending=256, timezone='Asia/Shanghai', ai=None):
         self.store = store
         self.gateway = gateway
         self._actions = ActionExecutor(store, gateway, concurrency)
+        self.mini_apps = MiniApps(store, self._guard)
+        self._packets = PacketFlows(self._actions, self.mini_apps, ai)
         self._queue = RunQueue(self._execute, self._cancel_pending, max_pending)
         self._accepting = False
         self._stopping = False
@@ -104,7 +109,12 @@ class Engine:
             last_sent = None
             for index, step in enumerate(steps):
                 if step['type'] == 'wait':
-                    await asyncio.sleep(step['seconds'])
+                    await self._wait(run_id, index, step)
+                elif 'packet' in step:
+                    reason = await self._packets.execute(pending, index, step, guard)
+                    if reason is not None:
+                        self.store.set_run_status(run_id, 'submitted', reason)
+                    return
                 else:
                     last_sent = await self._actions.submit(pending, index, step, last_sent, guard)
                 guard()
@@ -118,6 +128,21 @@ class Engine:
         except Exception as error:
             log.error('Execution stopped: %s', type(error).__name__)
             self._best_effort_status(run_id, 'failed', '执行状态无法保存，已停止后续动作')
+
+    async def _wait(self, run_id, index, step):
+        seconds = step['seconds']
+        if 'max_seconds' in step:
+            seconds = random.uniform(seconds, step['max_seconds'])
+        action = self.store.begin_action(run_id, index, 'wait')
+        if not action['created']:
+            raise ActionStopped('unknown', '等待步骤已有记录，已停止重复执行')
+        try:
+            self.store.run_progress(run_id, f'第 {index + 1} 步，等待 {seconds:g} 秒')
+            await asyncio.sleep(seconds)
+        except asyncio.CancelledError:
+            self.store.finish_action(action['id'], 'cancelled', '等待已取消')
+            raise
+        self.store.finish_action(action['id'], 'succeeded', f'等待 {seconds:g} 秒')
 
     def _best_effort_status(self, run_id, status, reason):
         try:
@@ -136,6 +161,7 @@ class Engine:
         run = self.store.get_run(run_id)
         if run['status'] in TERMINAL:
             return run
+        self.mini_apps.cancel(run_id)
         await self._queue.cancel(run_id)
         run = self.store.get_run(run_id)
         if run['status'] not in TERMINAL:
@@ -143,6 +169,7 @@ class Engine:
         return run
 
     async def invalidate(self, task_id=None, account_id=None):
+        self.mini_apps.invalidate(task_id, account_id)
         for pending in list(self._queue.entries.values()):
             if pending.task_id == task_id or pending.target[0] == account_id:
                 await self.cancel(pending.id)
@@ -188,4 +215,5 @@ class Engine:
 
     async def close(self):
         self.stop_accepting()
+        self.mini_apps.close()
         await self._queue.close()

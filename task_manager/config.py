@@ -21,6 +21,11 @@ class Settings:
     public_origin: str | None = None
     web_dir: Path = Path(__file__).resolve().parents[1] / 'web' / 'dist'
     seed_demo: bool = True
+    ai_base: str = ''
+    ai_model: str = ''
+    ai_key: str = field(default='', repr=False)
+    ai_timeout: int = 15
+    ai_vision: bool = False
 
     @classmethod
     def from_env(cls, *, demo=False, data_dir=None, host=None, port=None):
@@ -49,6 +54,11 @@ class Settings:
         if not username or len(username) > 80:
             raise ValueError('管理员用户名无效')
         return cls(mode=mode, data_dir=Path(data_dir or os.environ.get('TGM_DATA_DIR', f'var/v3-{mode}')).expanduser().resolve(),
+                   ai_base=os.environ.get('TGM_AI_BASE', '').strip().rstrip('/') if not demo else '',
+                   ai_model=os.environ.get('TGM_AI_MODEL', '').strip() if not demo else '',
+                   ai_key=os.environ.get('TGM_AI_KEY', '').strip() if not demo else '',
+                   ai_timeout=int(os.environ.get('TGM_AI_TIMEOUT', '15')) if not demo else 15,
+                   ai_vision=not demo and os.environ.get('TGM_AI_VISION', '').lower() == 'true',
                    host=host or os.environ.get('TGM_HOST', '127.0.0.1'),
                    port=port if port is not None else int(os.environ.get('TGM_PORT', '20225')),
                    timezone=timezone, admin_username=username, admin_password=password,

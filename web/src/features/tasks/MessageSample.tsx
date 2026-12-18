@@ -5,6 +5,8 @@ import { request } from '../../lib/api'
 import { lines } from '../../lib/format'
 import { useMutation } from '../../lib/hooks'
 import type { MatchResult, TaskDraft } from '../../types'
+import { packetOf } from './presets'
+import { QuizTrial } from './QuizTrial'
 
 type Rule = TaskDraft['match']
 
@@ -127,48 +129,53 @@ export function SampleResult({ result }: { result: MatchResult }) {
   )
 }
 
-export function DraftTrial({ rule }: { rule: Rule }) {
+export function DraftTrial({ task }: { task: TaskDraft }) {
+  const rule = task.match
+  const packet = packetOf(task)
   const sample = useMessageSample()
   const mutation = useMutation()
   return (
-    <details className="draft-trial">
-      <summary>
-        <Icon icon={FlaskConical} />
-        用群消息试算
-        <Icon icon={ChevronDown} size={16} />
-      </summary>
-      <div>
-        <p>可填入实际消息或使用示例。试算期间不会发送消息、点击按钮或保存任务。</p>
-        <ErrorNotice error={mutation.error} />
-        <fieldset disabled={mutation.busy}>
-          <SampleInputs
-            rule={rule}
-            sample={sample}
-            reset={() => {
-              sample.setResult(undefined)
-              mutation.clearError()
-            }}
-          />
-          <Button
-            icon={FlaskConical}
-            busy={mutation.busy}
-            onClick={() =>
-              void mutation.run(
-                (signal) =>
-                  request<MatchResult>('/tasks/simulate', {
-                    method: 'POST',
-                    body: { match: rule, ...sample.message },
-                    signal,
-                  }),
-                { onSuccess: sample.setResult },
-              )
-            }
-          >
-            只试算匹配
-          </Button>
-        </fieldset>
-        {sample.result && <SampleResult result={sample.result} />}
-      </div>
-    </details>
+    <>
+      <details className="draft-trial">
+        <summary>
+          <Icon icon={FlaskConical} />
+          用群消息试算
+          <Icon icon={ChevronDown} size={16} />
+        </summary>
+        <div>
+          <p>可填入实际消息或使用示例。试算期间不会发送消息、点击按钮或保存任务。</p>
+          <ErrorNotice error={mutation.error} />
+          <fieldset disabled={mutation.busy}>
+            <SampleInputs
+              rule={rule}
+              sample={sample}
+              reset={() => {
+                sample.setResult(undefined)
+                mutation.clearError()
+              }}
+            />
+            <Button
+              icon={FlaskConical}
+              busy={mutation.busy}
+              onClick={() =>
+                void mutation.run(
+                  (signal) =>
+                    request<MatchResult>('/tasks/simulate', {
+                      method: 'POST',
+                      body: { match: rule, ...sample.message },
+                      signal,
+                    }),
+                  { onSuccess: sample.setResult },
+                )
+              }
+            >
+              只试算匹配
+            </Button>
+          </fieldset>
+          {sample.result && <SampleResult result={sample.result} />}
+        </div>
+      </details>
+      {packet && packet.mode !== 'mini_app' && <QuizTrial />}
+    </>
   )
 }
