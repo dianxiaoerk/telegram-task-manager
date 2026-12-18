@@ -116,6 +116,8 @@ class Engine:
                         self.store.set_run_status(run_id, 'submitted', reason)
                     return
                 else:
+                    if 'choices' in step:
+                        step = {'type': 'send', 'text': random.choice(step['choices'])}
                     last_sent = await self._actions.submit(pending, index, step, last_sent, guard)
                 guard()
             self.store.set_run_status(run_id, 'submitted', '动作已提交，等待可关联回执')

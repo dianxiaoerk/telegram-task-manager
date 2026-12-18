@@ -30,6 +30,8 @@ TaskDraft = {name,kind:'sign'|'monitor'|'reply',account_id,target,enabled,schedu
 
 可选的 max_seconds 指定随机等待上限，须满足 0 ≤ seconds ≤ max_seconds ≤ 3600，所有等待按上限合计最多 7200 秒。未传时为固定等待。packet 仅用于 monitor 最后一个点击步骤，前面只允许等待，按钮须与 match.buttons 中唯一标签相同。格式为 {mode:'quiz'|'mini_app'|'auto',bot,timeout?:5..300,questions?:1..3,join_text?:string,ai?:'off'|'text'|'vision'}。默认等待 30 秒、1 道题、私聊按钮「参与抽奖」、本地算术。正式环境保存时把 bot 绑定到核验过的机器人数字 ID。原有仅点击步骤继续按直接领取执行。
 
+签到的发送步骤还支持 {type:'send',choices:[string]}，每步独立随机选择并发送一条，可跨步骤抽到相同内容。choices 包含 2 至 20 条单行消息，每条最多 4096 个字符，与 text 二选一。
+
 Task = TaskDraft + {id,revision,created_at,updated_at,last_run?:Run|null,next_run_at?:string|null}。
 
 Account = {id,name,username,enabled,status:'online'|'offline'|'connecting'|'error',revision,created_at,updated_at,mode:'demo'|'live'}。

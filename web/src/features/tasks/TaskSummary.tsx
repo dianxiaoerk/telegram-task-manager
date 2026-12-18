@@ -15,6 +15,7 @@ export function TaskSummary({
   const account = accounts.find((item) => item.id === task.account_id)
   const packet = packetOf(task)
   const messages = task.steps.filter((step) => step.type === 'send').length
+  const hasRandomMessages = task.steps.some((step) => 'choices' in step)
   return (
     <div className="task-summary">
       <div className="summary-title">
@@ -94,7 +95,9 @@ export function TaskSummary({
       )}
       {task.kind === 'sign' && messages > 1 && (
         <div className="summary-rule">
-          <h4>按顺序发送 {messages} 条消息</h4>
+          <h4>
+            {hasRandomMessages ? '共发送' : '按顺序发送'} {messages} 条消息
+          </h4>
         </div>
       )}
       {task.kind === 'reply' ? (

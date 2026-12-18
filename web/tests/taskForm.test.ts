@@ -43,6 +43,27 @@ describe('任务草稿与服务边界', () => {
     })
     expect(validateForm(valid())).toEqual({})
   })
+  it('编辑签到时保留随机发言词库、重复选项和固定间隔', () => {
+    const form = {
+      ...valid(),
+      steps: [
+        { id: 'one', type: 'random-send' as const, value: '签到\n早上好\n签到' },
+        { id: 'gap', type: 'wait' as const, value: '2' },
+        { id: 'two', type: 'random-send' as const, value: '签到\n早上好' },
+      ],
+    }
+    expect(validateForm(form)).toEqual({})
+    const draft = toDraft(form)
+    expect(draft.steps).toEqual([
+      { type: 'send', choices: ['签到', '早上好', '签到'] },
+      { type: 'wait', seconds: 2 },
+      { type: 'send', choices: ['签到', '早上好'] },
+    ])
+    expect(
+      toDraft(toForm({ id: 'random', revision: 1, created_at: '', updated_at: '', ...draft })),
+    ).toEqual(draft)
+    expect(validateForm({ ...form, kind: 'monitor' })).toHaveProperty('step-0')
+  })
   it('有时区的每日计划只适用于 sign', () => {
     const form = { ...valid(), scheduled: true, time: '08:30', timezone: 'Asia/Shanghai' }
     expect(toDraft(form).schedule).toEqual({ time: '08:30', timezone: 'Asia/Shanghai' })

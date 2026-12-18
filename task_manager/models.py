@@ -213,6 +213,15 @@ def validate_task(data: dict) -> dict:
                 wait['max_seconds'] = upper
             total_wait += wait.get('max_seconds', seconds)
             clean_steps.append(wait)
+        elif step_type == 'send' and 'choices' in step:
+            if kind != 'sign':
+                _invalid(field, '随机发言仅用于签到任务')
+            _object(step, field, {'type', 'choices'})
+            choices = _strings(step['choices'], f'{field}.choices', maximum=20, item_maximum=4096)
+            if len(choices) < 2 or any(choice != choice.strip() or '\n' in choice or '\r' in choice
+                                       for choice in choices):
+                _invalid(f'{field}.choices', '请填写 2 至 20 条随机备选消息，每条一行并去掉首尾空白')
+            clean_steps.append({'type': 'send', 'choices': choices})
         else:
             allowed = {'type', 'text'}
             if kind == 'monitor' and step_type == 'click':

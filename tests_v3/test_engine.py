@@ -2,6 +2,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from task_manager.engine import Engine
 from task_manager.gateway import FakeGateway
@@ -43,6 +44,28 @@ class EngineCase(unittest.IsolatedAsyncioTestCase):
 
 
 class EngineTests(EngineCase):
+    async def test_each_random_sign_step_draws_and_records_one_send(self):
+        choices = ['签到', '早上好']
+        task = self.task(steps=[{'type': 'send', 'choices': choices},
+                                {'type': 'wait', 'seconds': 0},
+                                {'type': 'send', 'choices': choices}])
+        with patch('task_manager.engine.random.choice', side_effect=['早上好', '早上好']) as choose:
+            run = await self.engine.enqueue(task['id'], task['revision'], 'random', 'manual')
+            self.assertEqual((await self.settle(run['id']))['status'], 'submitted')
+        self.assertEqual([call.args[0] for call in choose.call_args_list], [choices, choices])
+        self.assertEqual([call['text'] for call in self.gateway.calls], ['早上好', '早上好'])
+        self.assertEqual([action['type'] for action in self.store.list_actions(run['id'])], ['send', 'wait', 'send'])
+
+    async def test_random_messages_require_a_sign_task_and_distinct_fields(self):
+        for kind, step in (
+            ('monitor', {'type': 'send', 'choices': ['甲', '乙']}),
+            ('sign', {'type': 'send', 'choices': ['甲']}),
+            ('sign', {'type': 'send', 'choices': ['甲', '乙'], 'text': '固定消息'}),
+            ('sign', {'type': 'send', 'choices': ['甲', '乙\n丙']}),
+        ):
+            with self.subTest(kind=kind, step=step), self.assertRaises(DomainError):
+                self.task(kind=kind, steps=[step])
+
     async def test_confirmation_retry_is_one_run_one_send(self):
         task = self.task()
         a, b = await asyncio.gather(*(self.engine.enqueue(task['id'], task['revision'], 'same', 'manual') for _ in range(2)))

@@ -3,7 +3,7 @@ import type { PacketRule, Step, Task, TaskDraft, TaskKind } from '../types'
 import { lines } from './format'
 export interface StepInput {
   id: string
-  type: Step['type']
+  type: Step['type'] | 'random-send'
   value: string
   maxValue?: string
   packet?: PacketRule
@@ -47,8 +47,13 @@ export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'):
     timezone: task?.schedule?.timezone ?? timezone,
     steps: task?.steps.map((step) => ({
       id: newIdentifier(),
-      type: step.type,
-      value: step.type === 'wait' ? String(step.seconds) : step.text,
+      type: 'choices' in step ? 'random-send' : step.type,
+      value:
+        step.type === 'wait'
+          ? String(step.seconds)
+          : 'choices' in step
+            ? step.choices.join('\n')
+            : step.text,
       ...(step.type === 'wait' && step.max_seconds != null
         ? { maxValue: String(step.max_seconds) }
         : {}),
@@ -87,7 +92,7 @@ export function validateForm(form: TaskForm): Record<string, string> {
   }
   if (form.kind !== 'reply') {
     if (!form.steps.length || form.steps.length > 20) errors.steps = '请添加 1 至 20 个执行步骤。'
-    else if (!form.steps.some((step) => step.type === 'send' || step.type === 'click'))
+    else if (!form.steps.some((step) => step.type !== 'wait'))
       errors.steps = '至少需要一个发送或点击动作。'
     let totalWait = 0
     let sent = false
@@ -97,8 +102,17 @@ export function validateForm(form: TaskForm): Record<string, string> {
       if (form.kind === 'sign' && step.type === 'click' && form.target.trim().startsWith('-'))
         errors[`step-${index}`] =
           '群组签到请删除点击步骤，保留发送指令。点击签到按钮仅支持机器人私聊。'
-      if (step.type === 'send') sent = true
-      if (step.type === 'wait') {
+      if (step.type === 'send' || step.type === 'random-send') sent = true
+      if (step.type === 'random-send') {
+        const choices = lines(step.value)
+        if (form.kind !== 'sign') errors[`step-${index}`] = '随机发言仅用于签到任务。'
+        else if (
+          choices.length < 2 ||
+          choices.length > 20 ||
+          choices.some((choice) => [...choice].length > 4096)
+        )
+          errors[`step-${index}`] = '每行填写一条备选消息，需有 2 至 20 条，每条最多 4096 个字符。'
+      } else if (step.type === 'wait') {
         if (
           !step.value.trim() ||
           !Number.isFinite(Number(step.value)) ||
@@ -172,12 +186,14 @@ function validTarget(value: string) {
   }
 }
 function toStep(step: StepInput, kind: TaskKind): Step {
+  if (step.type === 'random-send') return { type: 'send', choices: lines(step.value) }
+  if (step.type === 'send') return { type: 'send', text: step.value }
   if (step.type === 'wait') {
     const wait: Step = { type: 'wait', seconds: Number(step.value) }
     if (step.maxValue?.trim()) wait.max_seconds = Number(step.maxValue)
     return wait
   }
-  if (kind === 'monitor' && step.type === 'click' && step.packet) {
+  if (kind === 'monitor' && step.packet) {
     return {
       type: 'click',
       text: step.value,
@@ -188,7 +204,7 @@ function toStep(step: StepInput, kind: TaskKind): Step {
       },
     }
   }
-  return { type: step.type, text: step.value }
+  return { type: 'click', text: step.value }
 }
 export function toDraft(form: TaskForm): TaskDraft {
   return {

@@ -47,6 +47,7 @@ export function timeOnly(value?: string | null) {
   }).format(date)
 }
 export function stepLabel(step: Step) {
+  if ('choices' in step) return `随机发送其中一条\n${step.choices.join('\n')}`
   if (step.type === 'wait')
     return step.max_seconds != null && step.max_seconds > step.seconds
       ? `随机等待 ${step.seconds}–${step.max_seconds} 秒`

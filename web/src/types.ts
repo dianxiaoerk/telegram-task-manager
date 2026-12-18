@@ -30,6 +30,7 @@ export interface PacketRule {
 }
 export type Step =
   | { type: 'send'; text: string }
+  | { type: 'send'; choices: string[] }
   | { type: 'wait'; seconds: number; max_seconds?: number }
   | { type: 'click'; text: string; packet?: PacketRule }
 export interface TaskDraft {

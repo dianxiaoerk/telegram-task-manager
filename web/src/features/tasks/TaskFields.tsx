@@ -200,7 +200,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
       <p className="section-help">
         依次添加消息、等待或点击，最多 20 步。
         {form.kind === 'sign'
-          ? '每个发送步骤各发一条消息，可在两条之间添加等待。点击仅适用于私聊机器人明确回复本次指令的按钮。'
+          ? '每个发送步骤各发一条消息，可在两条之间添加等待。随机发言会从备选消息中抽取一条。点击仅适用于私聊机器人明确回复本次指令的按钮。'
           : '点击只作用于触发消息上文字完全相同且唯一的回调按钮。'}
       </p>
       {errors.steps && (
@@ -237,19 +237,33 @@ export function StepFields({ form, update, errors }: EditorFields) {
                 }
               >
                 <option value="send">发送消息</option>
+                {(form.kind === 'sign' || step.type === 'random-send') && (
+                  <option value="random-send">随机发言</option>
+                )}
                 <option value="wait">等待</option>
                 <option value="click">点击按钮</option>
               </select>
               <Field
                 label={
-                  step.type === 'wait' ? '等待秒数' : step.type === 'send' ? '消息内容' : '按钮文字'
+                  step.type === 'wait'
+                    ? '等待秒数'
+                    : step.type === 'send'
+                      ? '消息内容'
+                      : step.type === 'random-send'
+                        ? '备选消息'
+                        : '按钮文字'
                 }
                 htmlFor={`task-step-${index}`}
+                hint={
+                  step.type === 'random-send'
+                    ? '每行一条备选消息，每次执行这个步骤独立抽取。'
+                    : undefined
+                }
                 error={errors[`step-${index}`]}
               >
-                {step.type === 'send' ? (
+                {step.type === 'send' || step.type === 'random-send' ? (
                   <textarea
-                    rows={2}
+                    rows={step.type === 'random-send' ? 4 : 2}
                     value={step.value}
                     placeholder="例如：签到 或 /checkin"
                     onChange={(event) =>
