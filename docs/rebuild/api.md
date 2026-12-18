@@ -36,7 +36,7 @@ Task = TaskDraft + {id,revision,created_at,updated_at,last_run?:Run|null,next_ru
 
 Account = {id,name,username,enabled,status:'online'|'offline'|'connecting'|'error',revision,created_at,updated_at,mode:'demo'|'live'}。
 
-Run = {id,task_id,task_name,account_id,account_name,target,kind,trigger:'manual'|'schedule'|'event',status:'queued'|'running'|'submitted'|'succeeded'|'failed'|'cancelled'|'unknown',reason,created_at,started_at,finished_at,task_revision}。M1 执行器只写到 submitted；succeeded 预留给未来可信回执流程，目前没有 HTTP 结果接收入口。
+Run = {id,task_id,task_name,current_task_name?:string,account_id,account_name,target,kind,trigger:'manual'|'schedule'|'event',status:'queued'|'running'|'submitted'|'succeeded'|'failed'|'cancelled'|'unknown',reason,created_at,started_at,finished_at,task_revision}。task_name 是执行时保存的任务名称，任务仍存在且已改名时同时返回 current_task_name。M1 执行器只写到 submitted；succeeded 预留给未来可信回执流程，目前没有 HTTP 结果接收入口。
 
 Action = {id,run_id,step_index,type,status,created_at,finished_at,message_id?,reason}，不暴露真实回调。
 

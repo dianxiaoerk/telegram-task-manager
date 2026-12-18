@@ -28,6 +28,7 @@ it.each([
     run: {
       id: 'run-1',
       task_name: '测试回复',
+      ...(status === 'pending' ? { current_task_name: '改名后的回复任务' } : {}),
       kind: 'reply',
       trigger: 'event',
       task_revision: 1,
@@ -72,6 +73,10 @@ it.each([
     </Workbench.Provider>,
   )
   expect(await screen.findByText('测试回复')).toBeVisible()
+  if (status === 'pending') {
+    expect(screen.getByText('改名后的回复任务')).toBeVisible()
+    expect(screen.getByText('执行时的任务名称')).toBeVisible()
+  }
   expect(screen.getByText(label)).toBeVisible()
   expect(screen.getByText('2. 发送消息')).toBeVisible()
   expect(screen.getByText(/动作 ID · act-1/)).toBeVisible()

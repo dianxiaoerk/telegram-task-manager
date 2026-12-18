@@ -10,7 +10,7 @@ from ..accounts.binding import same_revision
 from ..http_support import RUNTIME, SESSION, body, exact, revision
 from ..models import DomainError, TASK_FIELDS, match_message
 from ..packets.arithmetic import choose_arithmetic_option
-from ..runs.views import run_view
+from ..runs.views import run_view, run_views
 from .configuration import create_task, update_task
 from .message_links import parse_message_link
 from .views import task_view, task_views
@@ -98,7 +98,8 @@ async def run_task(request):
             raise DomainError('confirmation_expired', '账号设置或连接已变化，请重新预览', 409)
         run = await rt.engine.enqueue(record['task_id'], record['revision'], 'manual:' + token, 'manual')
         record['run_id'] = run['id']
-    return web.json_response({'run': run_view(run)})
+    view, = run_views(rt.store, [run])
+    return web.json_response({'run': view})
 
 
 def event_body(data):
@@ -184,7 +185,8 @@ async def demo_event(request):
     runs = await rt.engine.handle_event(task['account_id'], dict(target=task['target'], message_id=message_id,
                           text=text, buttons=buttons, sender=sender, edited=False))
     selected = next((run for run in runs if run['task_id'] == task['id']), None)
-    return web.json_response({'matched': result['matched'], 'run': run_view(selected) if selected else None})
+    return web.json_response({'matched': result['matched'],
+                              'run': run_view(selected, current_task_name=task['name']) if selected else None})
 
 
 routes = [

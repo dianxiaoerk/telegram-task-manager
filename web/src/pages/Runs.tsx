@@ -12,14 +12,7 @@ import { RunDetails } from '../features/runs/RunDetails'
 import { dateTime, runLabel, triggerLabel } from '../lib/format'
 import { navigate, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run } from '../types'
-import {
-  Button,
-  Empty,
-  ErrorNotice,
-  Icon,
-  Loading,
-  RunBadge,
-} from '../components/ui'
+import { Button, Empty, ErrorNotice, Icon, Loading, RunBadge } from '../components/ui'
 
 export function RunsPage() {
   const route = useRoute()
@@ -98,7 +91,7 @@ export function RunsPage() {
                   type="button"
                   className="run-table-row"
                   key={run.id}
-                  aria-label={`查看执行 ${run.task_name} ${dateTime(run.created_at)}`}
+                  aria-label={`查看执行 ${run.current_task_name ?? run.task_name} ${dateTime(run.created_at)}`}
                   onClick={() =>
                     navigate('runs', { ...(taskId ? { task_id: taskId } : {}), run: run.id })
                   }
@@ -116,7 +109,7 @@ export function RunsPage() {
                       />
                     </span>
                     <span>
-                      <strong>{run.task_name}</strong>
+                      <strong>{run.current_task_name ?? run.task_name}</strong>
                       <small>
                         {run.account_name} · {run.target}
                       </small>

@@ -14,7 +14,7 @@ from .http_support import RUNTIME, SESSION, body, exact
 from .models import DomainError, VERSION
 from .packets.diagnostics import test_ai
 from .runs import routes as runs
-from .runs.views import run_view
+from .runs.views import run_views
 from .runtime import Runtime
 from .tasks import routes as tasks
 from .tasks.views import task_view, task_views
@@ -123,7 +123,7 @@ async def overview(request):
     tasks = task_views(rt)
     upcoming = sorted((task for task in tasks if task['next_run_at']), key=lambda task: task['next_run_at'])[:6]
     return web.json_response(dict(stats=rt.store.stats(start.astimezone(timezone.utc).isoformat()),
-                                  recent_runs=[run_view(run) for run in rt.store.list_runs(limit=8)],
+                                  recent_runs=run_views(rt.store, rt.store.list_runs(limit=8)),
                                   upcoming=upcoming, mode=rt.settings.mode))
 
 

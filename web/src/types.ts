@@ -56,6 +56,7 @@ export interface Run {
   id: string
   task_id: string
   task_name: string
+  current_task_name?: string
   account_id: string
   account_name: string
   target: string

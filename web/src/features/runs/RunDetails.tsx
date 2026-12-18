@@ -56,7 +56,7 @@ export function RunDetails({
   return (
     <Dialog
       title="执行详情"
-      eyebrow={run ? run.task_name : 'RUN DETAILS'}
+      eyebrow={run ? (run.current_task_name ?? run.task_name) : undefined}
       onClose={onClose}
       wide
       closeDisabled={mutation.busy || !!opening}
@@ -75,6 +75,12 @@ export function RunDetails({
               <span>任务版本 {run.task_revision}</span>
             </div>
             <dl className="run-facts">
+              {run.current_task_name && (
+                <div>
+                  <dt>执行时的任务名称</dt>
+                  <dd>{run.task_name}</dd>
+                </div>
+              )}
               <div>
                 <dt>执行账号</dt>
                 <dd>{run.account_name}</dd>

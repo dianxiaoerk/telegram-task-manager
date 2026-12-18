@@ -241,6 +241,34 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get('/api/overview')
             self.assertEqual(response.status, 200, await response.text())
 
+    async def test_existing_run_displays_current_name_and_retains_executed_name(self):
+        task = await self.task(name='旧群名 · 签到')
+        run, _ = self.rt.store.reserve_run(task['id'], 1, 'rename-history', 'manual')
+        self.rt.store.set_run_status(run['id'], 'submitted')
+        task_path, run_path = f"/api/tasks/{task['id']}", f"/api/runs/{run['id']}"
+        response = await self.client.patch(task_path, json={'revision': 1, 'name': '新群名 · 签到'},
+                                           headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertEqual((await response.json())['last_run']['current_task_name'], '新群名 · 签到')
+
+        async def get_json(path):
+            response = await self.client.get(path)
+            self.assertEqual(response.status, 200, await response.text())
+            return await response.json()
+
+        for view in ((await get_json('/api/runs'))['items'][0],
+                     (await get_json('/api/overview'))['recent_runs'][0],
+                     (await get_json(run_path))['run']):
+            self.assertEqual(view['current_task_name'], '新群名 · 签到')
+            self.assertEqual(view['task_name'], '旧群名 · 签到')
+            self.assertEqual(view['status'], 'submitted')
+        response = await self.client.delete(task_path, json={'revision': 2}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        view = (await get_json(run_path))['run']
+        self.assertNotIn('current_task_name', view)
+        self.assertEqual(view['task_name'], '旧群名 · 签到')
+        self.assertEqual(self.rt.gateway.calls, [])
+
     async def test_qr_owner_isolation_and_logout(self):
         response = await self.client.post('/api/accounts/qr', headers=self.headers)
         self.assertEqual(response.status, 201, await response.text())

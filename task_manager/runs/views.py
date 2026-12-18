@@ -5,5 +5,13 @@ SAFE_RUN = {'id', 'task_id', 'task_name', 'account_id', 'account_name', 'target'
 SAFE_ACTION = {'id', 'run_id', 'step_index', 'type', 'status', 'created_at', 'finished_at', 'message_id', 'reason'}
 
 
-def run_view(run):
-    return {key: value for key, value in run.items() if key in SAFE_RUN}
+def run_view(run, *, current_task_name=None):
+    result = {key: value for key, value in run.items() if key in SAFE_RUN}
+    if current_task_name is not None and current_task_name != run['task_name']:
+        result['current_task_name'] = current_task_name
+    return result
+
+
+def run_views(store, runs):
+    names = store.task_names({run['task_id'] for run in runs})
+    return [run_view(run, current_task_name=names.get(run['task_id'])) for run in runs]

@@ -5,7 +5,7 @@ from ..http_support import RUNTIME, body, clean, exact
 from ..models import DomainError
 from ..store import RUN_STATUSES
 from ..transport.submission import is_message_id
-from .views import SAFE_ACTION, run_view
+from .views import SAFE_ACTION, run_views
 
 
 async def runs(request):
@@ -20,7 +20,7 @@ async def runs(request):
     if status and status not in RUN_STATUSES:
         raise DomainError('invalid_status', '记录状态无效', 422)
     items = rt.store.list_runs(task_id=request.query.get('task_id') or None, status=status, limit=limit, before=request.query.get('before') or None)
-    result = {'items': [run_view(run) for run in items]}
+    result = {'items': run_views(rt.store, items)}
     if len(items) == limit:
         result['next_cursor'] = items[-1]['id']
     return web.json_response(result)
@@ -29,11 +29,13 @@ async def runs(request):
 async def run_detail(request):
     rt = request.app[RUNTIME]
     run_id = request.match_info['id']
-    if request.method == 'POST':
-        return web.json_response(run_view(await rt.engine.cancel(run_id)))
-    prompt = rt.engine.mini_apps.details(run_id)
-    run = rt.store.get_run(run_id)
-    result = dict(run=run_view(run),
+    cancelling = request.method == 'POST'
+    prompt = None if cancelling else rt.engine.mini_apps.details(run_id)
+    run = await rt.engine.cancel(run_id) if cancelling else rt.store.get_run(run_id)
+    view, = run_views(rt.store, [run])
+    if cancelling:
+        return web.json_response(view)
+    result = dict(run=view,
                   actions=[clean(a, SAFE_ACTION) for a in rt.store.list_actions(run_id)],
                   retractions=rt.store.run_retractions(run_id))
     if prompt:

@@ -144,7 +144,7 @@ export function OverviewPage() {
                           <Icon icon={run.kind === 'sign' ? CheckCheck : Activity} size={18} />
                         </span>
                         <span className="activity-main">
-                          <strong>{run.task_name}</strong>
+                          <strong>{run.current_task_name ?? run.task_name}</strong>
                           <small>
                             {run.account_name} <span>·</span> {dateTime(run.created_at)}
                           </small>

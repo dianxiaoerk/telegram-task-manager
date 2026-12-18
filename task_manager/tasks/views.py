@@ -14,7 +14,7 @@ def task_view(rt, task, latest_run=_UNSET, *, now=None, reserved=None):
         latest_run = latest[0] if latest else None
     if reserved is None:
         reserved = rt.store.reserved_sign_keys([sign_key(task, now)]) if task.get('schedule') else set()
-    return dict(task, last_run=run_view(latest_run) if latest_run else None,
+    return dict(task, last_run=run_view(latest_run, current_task_name=task['name']) if latest_run else None,
                 next_run_at=next_run_at(task, now, reserved))
 
 

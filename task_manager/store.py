@@ -299,6 +299,16 @@ class Store:
         with self._transaction() as conn:
             return [self._task_row(row) for row in conn.execute('SELECT * FROM tasks ORDER BY created_at, id').fetchall()]
 
+    def task_names(self, ids) -> dict[str, str]:
+        ids = tuple(ids)
+        if not ids:
+            return {}
+        placeholders = ','.join('?' for _ in ids)
+        with self._transaction() as conn:
+            return dict(conn.execute(
+                f"SELECT id, json_extract(config, '$.name') FROM tasks WHERE id IN ({placeholders})", ids,
+            ).fetchall())
+
     def get_task(self, id) -> dict:
         with self._transaction() as conn:
             return self._task(conn, id)
