@@ -2,6 +2,10 @@
 from ..models import match_message
 
 
+def event_key(task, event):
+    return f"event:{task['kind']}:{task['account_id']}:{task['target'].casefold()}:{event['message_id']}"
+
+
 def matches(task, event):
     if task['target'].casefold() != str(event.get('target', '')).casefold():
         return False

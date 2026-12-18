@@ -9,11 +9,15 @@ import re
 import secrets
 import time
 
-from telethon import Button, TelegramClient, events
+from telethon import Button, TelegramClient, events, types, utils
 
+from .execution.events import event_key
 from .models import DomainError
 from .tasks.configuration import update_task
+from .tasks.message_links import parse_message_link
+from .tasks.packet_requests import PacketPreview, confirm_packet, preview_packet
 from .transport import GatewayRejected
+from .transport.submission import is_message_id
 
 log = logging.getLogger(__name__)
 PAGE_SIZE = 6
@@ -30,6 +34,7 @@ class Confirmation:
     action: str
     message_id: int
     expires: float
+    packet: PacketPreview | None = None
 
 
 class ControlBot:
@@ -143,6 +148,13 @@ class ControlBot:
         if task['kind'] != 'sign' or not task['enabled']:
             raise DomainError('invalid_sign', '请先启用签到任务', 409)
 
+    def _new_confirmation(self):
+        now = time.monotonic()
+        self.confirmations = {key: value for key, value in self.confirmations.items() if value.expires > now}
+        if len(self.confirmations) >= 32:
+            raise DomainError('confirmation_limit', '确认操作过多，请稍后再试', 429)
+        return secrets.token_urlsafe(12), now + 120
+
     def _prepare(self, event, action, task_id, revision):
         task = self._task_at_revision(task_id, int(revision))
         if action == 'run':
@@ -150,12 +162,8 @@ class ControlBot:
             label = '执行签到并提交真实消息'
         else:
             label = '停用任务' if task['enabled'] else '启用任务'
-        now = time.monotonic()
-        self.confirmations = {key: value for key, value in self.confirmations.items() if value.expires > now}
-        if len(self.confirmations) >= 32:
-            raise DomainError('confirmation_limit', '确认操作过多，请稍后再试', 429)
-        token = secrets.token_urlsafe(12)
-        self.confirmations[token] = Confirmation(task_id, task['revision'], action, event.message_id, now + 120)
+        token, expires = self._new_confirmation()
+        self.confirmations[token] = Confirmation(task_id, task['revision'], action, event.message_id, expires)
         return (
             f'确认{label}？\n\n{self.title(task)}\n目标 {task["target"]}',
             [[Button.inline('确认' + label, f'v3:confirm:{token}'),
@@ -165,8 +173,10 @@ class ControlBot:
     async def _confirm(self, event, token):
         record = self.confirmations.get(token)
         if not record or record.message_id != event.message_id or record.expires <= time.monotonic():
-            raise DomainError('confirmation_expired', '确认已失效，请返回任务列表', 409)
+            raise DomainError('confirmation_expired', '确认已失效，请重新发送链接或打开任务列表', 409)
         del self.confirmations[token]
+        if record.packet:
+            return self.packet_result(await confirm_packet(self.runtime, record.packet))
         task = self._task_at_revision(record.task_id, record.revision)
         rt = self.runtime
         if record.action == 'run':
@@ -176,12 +186,60 @@ class ControlBot:
         result = await update_task(rt, task['id'], task['revision'], {'enabled': not task['enabled']}, lambda: None)
         return self.task_details(result)
 
+    def packet_result(self, run):
+        rt = self.runtime
+        name = rt.store.task_names([run['task_id']]).get(run['task_id'], run['task_name'])
+        text = f"{name}\n执行状态 · {STATUSES[run['status']]}"
+        if run['reason']:
+            text += '\n' + run['reason']
+        if rt.engine.mini_apps.details(run['id']):
+            text += '\n请在工作台的运行记录中确认打开小程序。'
+        buttons = [[Button.inline('查看本次进度', f"v3:packet-run:{run['id']}")]]
+        return text, buttons + self.menu()
+
+    @staticmethod
+    def packet_source(forward, text):
+        if forward is None:
+            return parse_message_link(text)
+        peer = forward.from_id
+        message_id = forward.channel_post
+        if isinstance(peer, types.PeerChannel) and is_message_id(message_id) and message_id < 2 ** 31:
+            return str(utils.get_peer_id(peer)), message_id
+        raise DomainError('forward_source_missing', '这条转发没有附带可定位的原群和消息编号，请复制原消息链接发给我', 422)
+
+    async def packet_message(self, event, forward, text):
+        source, message_id = self.packet_source(forward, text)
+        preview = await preview_packet(self.runtime, source, message_id)
+        task = preview.task
+        prior = self.runtime.store.run_by_key(event_key(task, preview.event))
+        if prior:
+            status, buttons = self.packet_result(prior)
+            await event.respond('这条消息已有执行记录。\n\n' + status,
+                                buttons=buttons, parse_mode=None, link_preview=False)
+            return
+        token, expires = self._new_confirmation()
+        text = (f"{self.title(task)}\n原消息 #{message_id}\n按钮「{task['steps'][-1]['text']}」\n\n"
+                '点击下方按钮才会提交领取或参与。')
+        sent = await event.respond(text, buttons=[[Button.inline('领取／参与', f'v3:confirm:{token}')]],
+                                   parse_mode=None, link_preview=False)
+        self.confirmations[token] = Confirmation(task['id'], task['revision'], 'packet', sent.id, expires, preview)
+
     async def on_message(self, event):
         if not self.authorized(event):
             return
         command = (event.raw_text or '').strip()
+        forward = getattr(event, 'fwd_from', None)
+        if forward is not None or re.match(r'^(?:https?://)?t\.me/', command, re.I):
+            try:
+                await self.packet_message(event, forward, command)
+            except (DomainError, GatewayRejected) as error:
+                await event.respond(error.message, buttons=self.menu(), parse_mode=None, link_preview=False)
+            except Exception as error:
+                log.warning('V3 packet preview failed: %s', type(error).__name__)
+                await event.respond('暂时无法核对原消息，请稍后重试。', parse_mode=None, link_preview=False)
+            return
         if command in {'/start', '/settings', '设置', '⚙️'}:
-            text, buttons = 'Telegram Task Manager V3', self.menu()
+            text, buttons = 'Telegram Task Manager V3\n\n领取红包或参与抽奖时，可发送原消息链接或转发原消息。', self.menu()
         elif command == '/tasks':
             text, buttons = self.task_list(0)
         elif command == '/runs':
@@ -208,6 +266,8 @@ class ControlBot:
                 text, buttons = self._prepare(event, *match.groups())
             elif match := re.fullmatch(r'v3:confirm:([A-Za-z0-9_-]{16})', data):
                 text, buttons = await self._confirm(event, match[1])
+            elif match := re.fullmatch(r'v3:packet-run:([0-9a-f]{32})', data):
+                text, buttons = self.packet_result(self.runtime.store.get_run(match[1]))
             else:
                 await event.answer('请发送「设置」，打开新版菜单。', alert=True)
                 return

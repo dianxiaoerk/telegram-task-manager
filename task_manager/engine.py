@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from .execution.actions import ActionExecutor, ActionStopped
 from .execution.dispatch import RunQueue
-from .execution.events import matches, refresh_pending
+from .execution.events import event_key, matches, refresh_pending
 from .execution.retractions import retract_due
 from .models import DomainError
 from .packets.mini_apps import MiniApps
@@ -192,9 +192,8 @@ class Engine:
                 continue
             if not matches(task, event):
                 continue
-            key = f"event:{task['kind']}:{account_id}:{task['target'].casefold()}:{event['message_id']}"
             try:
-                run = await self.enqueue(task['id'], task['revision'], key, 'event', event)
+                run = await self.enqueue(task['id'], task['revision'], event_key(task, event), 'event', event)
                 runs[run['id']] = run
             except DomainError:
                 continue

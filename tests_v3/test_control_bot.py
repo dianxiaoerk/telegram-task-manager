@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from telethon import types
+
 from task_manager.config import Settings
 from task_manager.control_bot import ControlBot
 from task_manager.gateway import FakeGateway
@@ -53,6 +55,34 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         event.data = b'v3:tasks:0'
         await self.bot.on_callback(event)
         self.assertIn('测试签到', event.edit.await_args.kwargs['buttons'][0][0].text)
+        self.assertEqual(self.gateway.calls, [])
+
+    async def test_forward_without_source_asks_for_message_link(self):
+        event = self.event(raw_text='领取红包', fwd_from=SimpleNamespace(
+            from_id=types.PeerUser(777), channel_post=None,
+        ))
+        await self.bot.on_message(event)
+        self.assertIn('复制原消息链接', event.respond.await_args.args[0])
+        self.assertEqual(self.runtime.store.list_runs(), [])
+        self.assertEqual(self.gateway.calls, [])
+
+    async def test_pasted_link_requires_confirmation_and_rereads_the_original(self):
+        self.runtime.store.create_task({
+            'name': '红包', 'kind': 'monitor', 'account_id': self.task['account_id'],
+            'target': '-1000000000123', 'steps': [{'type': 'click', 'text': '领取红包'}],
+            'match': {'include': ['红包'], 'buttons': ['领取红包']},
+        })
+        body = dict(text='第一份红包', buttons=['领取红包'], sender='777', sender_username=None)
+        self.gateway.read_message_sample = AsyncMock(side_effect=[body, {**body, 'text': '不同的红包'}])
+        event = self.event(raw_text='https://t.me/c/123/81', respond=AsyncMock(return_value=SimpleNamespace(id=9)))
+        await self.bot.on_message(event)
+        button = event.respond.await_args.kwargs['buttons'][0][0]
+        self.assertEqual(button.text, '领取／参与')
+        self.assertEqual(self.runtime.store.list_runs(), [])
+        click = self.event(button.data, message_id=9)
+        await self.bot.on_callback(click)
+        self.assertIn('原消息已修改', click.answer.await_args.args[0])
+        self.assertEqual(self.runtime.store.list_runs(), [])
         self.assertEqual(self.gateway.calls, [])
 
     async def test_confirms_one_manual_run_and_rejects_replay_or_other_message(self):

@@ -398,6 +398,11 @@ class Store:
         with self._transaction() as conn:
             return self._run(conn, id)
 
+    def run_by_key(self, key) -> dict | None:
+        with self._transaction() as conn:
+            row = conn.execute('SELECT * FROM runs WHERE dedup_key = ?', (key,)).fetchone()
+            return self._run_row(row) if row is not None else None
+
     def reserve_packet_reply(self, run_id, bot_id, message_id):
         """Share event ownership with monitor tasks without storing private text."""
         with self._transaction(write=True) as conn:

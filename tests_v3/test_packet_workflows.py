@@ -5,13 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from aiohttp.test_utils import TestClient, TestServer
 from telethon import functions, types, utils
 
 from task_manager.api import RUNTIME, create_app
 from task_manager.config import Settings
+from task_manager.control_bot import ControlBot
 from task_manager.gateway import TelethonGateway
 from task_manager.models import DomainError, validate_task
 from tests_v3.test_gateway import VirtualClient
@@ -106,7 +107,8 @@ class PacketFlowTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
         self.gateway = TelethonGateway(1, 'virtual', root / 'sessions')
-        settings = Settings(data_dir=root, mode='live', seed_demo=False, admin_password='synthetic-password-only')
+        settings = Settings(data_dir=root, mode='live', seed_demo=False, admin_password='synthetic-password-only',
+                            control_bot_admin_id=123)
         self.app = create_app(settings, gateway=self.gateway)
         self.http = TestClient(TestServer(self.app))
         await self.http.start_server()
@@ -169,6 +171,42 @@ class PacketFlowTests(unittest.IsolatedAsyncioTestCase):
         public = await (await self.http.get(self.path)).text()
         for secret in ('opaque-activity', 'correct', '请计算', 'B. 27'):
             self.assertNotIn(secret, public)
+
+    async def test_forwarded_entry_from_admin_routes_once_through_the_other_bot(self):
+        saved = await self.http.post('/api/tasks', headers=self.headers, json=self.draft('auto'))
+        self.assertEqual(saved.status, 201, await saved.text())
+        self.client.response = quiz()
+        async def reply_to_click(request):
+            if request.msg_id == 502:
+                await self.client.deliver(message(503, types.KeyboardButtonCallback(JOIN, b'join'), reply=502))
+            elif request.msg_id == 503:
+                await self.client.deliver(message(504, text='参与成功', reply=503))
+        self.client.on_click = reply_to_click
+        bot = ControlBot(self.rt)
+        private = dict(is_private=True, sender_id=123, chat_id=123)
+        forwarded = SimpleNamespace(**private, raw_text='转发文字不是活动样本', fwd_from=types.MessageFwdHeader(
+            date=None, from_id=types.PeerChannel(123), channel_post=81,
+        ), respond=AsyncMock(return_value=SimpleNamespace(id=981)))
+        await bot.on_message(forwarded)
+        callback = forwarded.respond.await_args.kwargs['buttons'][0][0].data
+        self.assertEqual(self.store.list_runs(), [])
+        self.assertEqual(self.client.sends + self.client.requests, [])
+
+        click = SimpleNamespace(**private, data=callback, message_id=981, edit=AsyncMock(), answer=AsyncMock())
+        await bot.on_callback(click)
+        run, = self.store.list_runs()
+        self.run_id = run['id']
+        await self.settled('submitted')
+        self.assertEqual(self.client.sends, [(BOT_ID, '/start opaque-activity')])
+        self.assertEqual([(request.msg_id, request.data) for request in self.client.requests],
+                         [(502, b'correct'), (503, b'join')])
+        await bot.on_callback(click)
+        await bot.on_message(forwarded)
+        self.assertIn('已有执行记录', forwarded.respond.await_args.args[0])
+        runs = await self.engine.handle_event('tg_123', dict(run['event'], edited=True))
+        self.assertEqual([item['id'] for item in runs], [self.run_id])
+        self.assertEqual(len(self.store.list_runs()), 1)
+        self.assertEqual(len(self.client.requests), 2)
 
     async def test_group_callback_can_return_a_start_link(self):
         self.client.source = message(81, types.KeyboardButtonCallback(LABEL, b'claim'), group=True)
