@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useWorkbench } from '../context'
 import { TaskPresets } from '../features/tasks/TaskPresets'
-import { dateTime, kindLabel, timeOnly } from '../lib/format'
+import { dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
 import { navigate, useResource } from '../lib/hooks'
 import type { Overview } from '../types'
 import {
@@ -181,7 +181,9 @@ export function OverviewPage() {
                       >
                         <span className="upcoming-time">
                           <strong>{task.schedule?.time || timeOnly(task.next_run_at)}</strong>
-                          <span>{task.schedule?.timezone || '本地时间'}</span>
+                          <span>
+                            {task.schedule ? timezoneLabel(task.schedule.timezone) : '本地时间'}
+                          </span>
                         </span>
                         <span>
                           <strong>{task.name}</strong>

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { useWorkbench } from '../context'
 import { endpointId, isRevisionConflict, request } from '../lib/api'
-import { dateTime, kindLabel, timeOnly } from '../lib/format'
+import { dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
 import { navigate, useMutation, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run, Task } from '../types'
 import {
@@ -305,7 +305,9 @@ export function TasksPage() {
                                     ? '手动执行'
                                     : '消息触发'}
                               </strong>
-                              {task.schedule && <small>{task.schedule.timezone}</small>}
+                              {task.schedule && (
+                                <small>{timezoneLabel(task.schedule.timezone)}</small>
+                              )}
                             </span>
                             <span className="task-last-run">
                               {task.last_run ? (

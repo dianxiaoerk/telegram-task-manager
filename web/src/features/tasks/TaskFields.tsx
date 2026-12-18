@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { newIdentifier } from '../../lib/identifiers'
-import { kindLabel } from '../../lib/format'
+import { commonTimezones, kindLabel } from '../../lib/format'
 import type { TaskKind } from '../../types'
 import { Button, Field } from '../../components/ui'
 import type { useTaskEditor } from './useTaskEditor'
@@ -39,6 +40,8 @@ export function KindPicker({ form, update }: EditorFields) {
   )
 }
 export function ScheduleFields({ form, update, errors }: EditorFields) {
+  const [editingCustom, setEditingCustom] = useState(false)
+  const custom = editingCustom || !commonTimezones.has(form.timezone)
   return (
     <>
       <label className="check-row">
@@ -53,35 +56,48 @@ export function ScheduleFields({ form, update, errors }: EditorFields) {
         </span>
       </label>
       {form.scheduled && (
-        <div className="form-grid">
-          <Field label="执行时间" htmlFor="task-time" error={errors.time}>
-            <input
-              type="time"
-              value={form.time}
-              onChange={(event) => update('time', event.target.value)}
-            />
-          </Field>
-          <Field
-            label="时区"
-            htmlFor="task-timezone"
-            error={errors.timezone}
-            hint="北京时间选 Asia/Shanghai。"
-          >
-            <input
-              list="timezones"
-              value={form.timezone}
-              onChange={(event) => update('timezone', event.target.value)}
-            />
-            <datalist id="timezones">
-              <option value="Asia/Shanghai" />
-              <option value="Asia/Hong_Kong" />
-              <option value="Asia/Tokyo" />
-              <option value="UTC" />
-              <option value="America/New_York" />
-              <option value="Europe/London" />
-            </datalist>
-          </Field>
-        </div>
+        <>
+          <div className="form-grid">
+            <Field label="执行时间" htmlFor="task-time" error={errors.time}>
+              <input
+                type="time"
+                value={form.time}
+                onChange={(event) => update('time', event.target.value)}
+              />
+            </Field>
+            <Field label="时区" htmlFor="task-timezone-choice">
+              <select
+                value={custom ? '' : form.timezone}
+                onChange={(event) => {
+                  const value = event.target.value
+                  setEditingCustom(!value)
+                  update('timezone', value)
+                }}
+              >
+                {Array.from(commonTimezones, ([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+                <option value="">其他时区</option>
+              </select>
+            </Field>
+          </div>
+          {custom && (
+            <Field
+              label="时区标识"
+              htmlFor="task-timezone"
+              error={errors.timezone}
+              hint="填写 IANA 时区标识，例如 America/Los_Angeles。"
+            >
+              <input
+                value={form.timezone}
+                spellCheck={false}
+                onChange={(event) => update('timezone', event.target.value)}
+              />
+            </Field>
+          )}
+        </>
       )}
     </>
   )

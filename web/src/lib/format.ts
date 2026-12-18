@@ -23,6 +23,29 @@ export const runTone: Record<RunStatus, string> = {
   unknown: 'amber',
 }
 export const triggerLabel = { manual: '手动执行', schedule: '定时计划', event: '消息触发' }
+export const commonTimezones = new Map([
+  ['Asia/Shanghai', '北京时间'],
+  ['Asia/Hong_Kong', '香港时间'],
+  ['Asia/Tokyo', '东京时间'],
+  ['UTC', '协调世界时'],
+  ['America/New_York', '纽约时间'],
+  ['Europe/London', '伦敦时间'],
+])
+
+export function timezoneLabel(timeZone: string) {
+  const label = commonTimezones.get(timeZone)
+  if (label) return label
+  try {
+    return (
+      new Intl.DateTimeFormat('zh-CN', { timeZone, timeZoneName: 'longGeneric' })
+        .formatToParts()
+        .find((part) => part.type === 'timeZoneName')?.value || timeZone
+    )
+  } catch {
+    return timeZone
+  }
+}
+
 export function dateTime(value?: string | null, options: Intl.DateTimeFormatOptions = {}) {
   if (!value) return '—'
   const date = new Date(value)

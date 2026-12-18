@@ -1,5 +1,5 @@
 import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
-import { kindLabel, stepLabel } from '../../lib/format'
+import { kindLabel, stepLabel, timezoneLabel } from '../../lib/format'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
 import { flowNames, isPacketTask, packetOf } from './presets'
@@ -49,7 +49,7 @@ export function TaskSummary({
           <dd>
             {task.kind === 'sign'
               ? task.schedule
-                ? `每日 ${task.schedule.time} · ${task.schedule.timezone}`
+                ? `每日 ${task.schedule.time} · ${timezoneLabel(task.schedule.timezone)}`
                 : '仅手动执行'
               : '收到匹配消息时'}
           </dd>

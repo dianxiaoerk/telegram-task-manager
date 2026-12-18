@@ -1,6 +1,7 @@
 import { Bot, Cable, Database, Globe2, HardDrive, Info, QrCode, ShieldCheck } from 'lucide-react'
 import { useWorkbench } from '../context'
 import { AISettings } from '../features/tasks/AISettings'
+import { timezoneLabel } from '../lib/format'
 import { useResource } from '../lib/hooks'
 import { Badge, Empty, ErrorNotice, Icon, Loading, Notice, SectionHeading } from '../components/ui'
 export function SettingsPage() {
@@ -76,7 +77,7 @@ export function SettingsPage() {
                   <Icon icon={Globe2} />
                   服务时区
                 </dt>
-                <dd className="mono">{settings.timezone}</dd>
+                <dd>{timezoneLabel(settings.timezone)}</dd>
               </div>
               <div>
                 <dt>
