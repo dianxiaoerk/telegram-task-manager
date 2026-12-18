@@ -29,10 +29,12 @@ class Runtime:
         self.engine = None
         self.qr = None
         self.auth = None
+        self.control_bot = None
         self.previews = {}
         self._lock_file = None
         self._ticker = None
         self._retractor = None
+        self._control_bot_task = None
         self.connections = None
         self._close_task = None
 
@@ -73,6 +75,10 @@ class Runtime:
             self.engine.resume()
             self._ticker = asyncio.create_task(self._loop(), name='scheduler')
             self._retractor = asyncio.create_task(self._retract_loop(), name='retractions')
+            if settings.mode == 'live' and settings.control_bot_token and settings.control_bot_admin_id:
+                from .control_bot import ControlBot
+                self.control_bot = ControlBot(self)
+                self._control_bot_task = asyncio.create_task(self.control_bot.run(), name='control-bot')
         except BaseException:
             await self.close()
             raise
@@ -121,7 +127,7 @@ class Runtime:
             raise asyncio.CancelledError
 
     async def _close_all(self):
-        background = [task for task in (self._ticker, self._retractor) if task]
+        background = [task for task in (self._ticker, self._retractor, self._control_bot_task) if task]
         for task in background:
             task.cancel()
         if self.engine:
@@ -131,7 +137,7 @@ class Runtime:
             for result in results:
                 if isinstance(result, Exception):
                     log.error('Worker close failed: %s', type(result).__name__)
-        self._ticker = self._retractor = None
+        self._ticker = self._retractor = self._control_bot_task = None
         try:
             for resource in (self.qr, self.gateway):
                 if resource:

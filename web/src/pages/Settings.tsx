@@ -30,7 +30,9 @@ export function SettingsPage() {
       key: 'bot_management' as const,
       title: 'Bot 管理',
       icon: Bot,
-      description: '当前服务尚未提供 Bot 管理接口。',
+      description: settings?.capabilities.bot_management
+        ? '管理员可在 Telegram 私聊管理 Bot 查看任务及运行记录，确认启停和手动签到。'
+        : '管理 Bot 当前未连接。',
     },
     {
       key: 'backup' as const,

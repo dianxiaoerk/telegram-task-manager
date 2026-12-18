@@ -134,7 +134,8 @@ async def settings_view(request):
         ai=dict(configured=rt.ai is not None, host=urlsplit(rt.ai.base_url).hostname if rt.ai else '',
                 model=rt.ai.model if rt.ai else '', timeout=rt.settings.ai_timeout,
                 vision=bool(rt.ai and rt.ai.vision)),
-        capabilities=dict(qr_login=True, live_execution=rt.settings.mode == 'live', ai=rt.ai is not None, bot_management=False, backup=False),
+        capabilities=dict(qr_login=True, live_execution=rt.settings.mode == 'live', ai=rt.ai is not None,
+                          bot_management=bool(rt.control_bot and rt.control_bot.online), backup=False),
         storage=dict(engine='sqlite', schema_version=rt.store.schema_version)))
 
 

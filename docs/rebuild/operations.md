@@ -23,6 +23,7 @@
 | TGM_API_ID / TGM_API_HASH | 自己的 Telegram 应用凭据 |
 | TGM_AI_BASE / TGM_AI_MODEL / TGM_AI_KEY | 可选的 OpenAI 兼容 HTTPS 地址、模型与服务端密钥。管理员接口只展示域名、模型、超时和可用状态 |
 | TGM_AI_TIMEOUT / TGM_AI_VISION | AI 请求超时秒数，默认 15。设置 true 可供任务选择图片能力，任务仍默认只用本地算术 |
+| TGM_CONTROL_BOT_TOKEN / TGM_CONTROL_BOT_ADMIN_ID | 可选的管理 Bot 令牌和允许使用它的管理员 Telegram 数字 ID，需同时配置 |
 | TGM_DATA_DIR | 默认 var/v3-live/，与演示隔离 |
 | TGM_HOST / TGM_PORT | 默认 127.0.0.1:20225 |
 | TGM_TIMEZONE | 工作区日界线，使用 IANA 时区名，默认 Asia/Shanghai；签到计划仍可各自指定时区 |
@@ -33,6 +34,10 @@
 | TGM_R2_PREFIX | 可选的对象前缀，默认为空 |
 
 应用从运行环境读取 TGM 变量，独立保存登录会话。正式测试实例的 systemd 配置在 `deploy/systemd/tgm-v3-live.service`。通过 SSH 本地转发访问时，TGM_PUBLIC_ORIGIN 与浏览器实际使用的来源一致。真实凭据只放在受限运行配置中。
+
+### Telegram 管理 Bot
+
+在正式环境为该服务加载 `deploy/systemd/tgm-v3-live.service.d/bot.conf`，将 Bot 令牌和管理员 ID 放在仅 root 可读的 `/etc/tgm-v3-live/bot.env`。Bot 使用 V3 独立会话，用同一账号的旧服务须先退出。应用启动时核对 Bot 身份，连接状态在工作空间设置中显示。管理员从私聊发送「设置」或 `/start` 打开菜单，任务启停和手动签到均在单独确认后通过 V3 执行。新的 Bot 会话可用令牌重新建立，恢复时按密钥备份规则管理令牌。
 
 ## 状态含义与限制
 

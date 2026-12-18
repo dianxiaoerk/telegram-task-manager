@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 import os
+import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,6 +27,8 @@ class Settings:
     ai_key: str = field(default='', repr=False)
     ai_timeout: int = 15
     ai_vision: bool = False
+    control_bot_token: str = field(default='', repr=False)
+    control_bot_admin_id: int = 0
 
     @classmethod
     def from_env(cls, *, demo=False, data_dir=None, host=None, port=None):
@@ -53,12 +56,19 @@ class Settings:
                 raise ValueError('正式模式需有效的 TGM_API_ID 与 TGM_API_HASH')
         if not username or len(username) > 80:
             raise ValueError('管理员用户名无效')
+        bot_token = os.environ.get('TGM_CONTROL_BOT_TOKEN', '').strip() if not demo else ''
+        bot_admin = os.environ.get('TGM_CONTROL_BOT_ADMIN_ID', '').strip() if not demo else ''
+        if bot_token or bot_admin:
+            if (not re.fullmatch(r'[1-9][0-9]{0,15}:[A-Za-z0-9_-]{20,128}', bot_token)
+                    or not re.fullmatch(r'[1-9][0-9]{0,15}', bot_admin)):
+                raise ValueError('管理 Bot 需要合法的令牌和管理员 Telegram 数字 ID')
         return cls(mode=mode, data_dir=Path(data_dir or os.environ.get('TGM_DATA_DIR', f'var/v3-{mode}')).expanduser().resolve(),
                    ai_base=os.environ.get('TGM_AI_BASE', '').strip().rstrip('/') if not demo else '',
                    ai_model=os.environ.get('TGM_AI_MODEL', '').strip() if not demo else '',
                    ai_key=os.environ.get('TGM_AI_KEY', '').strip() if not demo else '',
                    ai_timeout=int(os.environ.get('TGM_AI_TIMEOUT', '15')) if not demo else 15,
                    ai_vision=not demo and os.environ.get('TGM_AI_VISION', '').lower() == 'true',
+                   control_bot_token=bot_token, control_bot_admin_id=int(bot_admin or 0),
                    host=host or os.environ.get('TGM_HOST', '127.0.0.1'),
                    port=port if port is not None else int(os.environ.get('TGM_PORT', '20225')),
                    timezone=timezone, admin_username=username, admin_password=password,
