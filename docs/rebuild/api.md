@@ -17,6 +17,7 @@
 - POST /tasks/simulate {match,text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}。预览时用未保存的条件试算，复用执行器的匹配函数。试算只校验文本、发送者标识与按钮标签，不访问 Telegram 或写入任务。
 - POST /tasks/simulate-quiz {text,buttons:[string]} → {selected_button:string|null}。仅本地算术试算，返回原样选项或 null。
 - POST /tasks/{id}/simulate {text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}，只读试算。发送者按保存后的标识比对。签到含点击步骤时，正式模式在创建或修改动作及目标时要求目标为私聊机器人。
+- POST /tasks/{id}/message-sample {link} → {text,buttons:[string],sender:string|null}。用已连接的任务账号读取目标对话中的一条 Telegram 消息，供匹配试算填写表单。支持公开、私有及话题消息的 t.me 链接。此接口仅在正式模式可用，只读取消息样本。
 - GET /runs?task_id=&status=&limit=50&before= → {items:[Run],next_cursor?}；GET /runs/{id} → {run:Run,actions:[Action],retractions:[Retraction]}；POST /runs/{id}/cancel → Run
 - POST /demo/events {task_id,text,buttons:[string],message_id?} → {matched,run?:Run}，仅虚拟客户端
 - GET /runs/pending-apps → {items:[{run_id,task_name}]}。有待确认入口时，GET /runs/{id} 包含 mini_app {request_id,run_id,task_name,origin,bot,username,telegram,expires_at,opening}。适用的群活动另有 source_url。

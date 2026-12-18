@@ -274,6 +274,9 @@ class Gateway:
     async def resolve_target(self, account_id, target, *, require_bot=False) -> str:
         raise NotImplementedError
 
+    async def read_message_sample(self, account_id, target, source, message_id) -> dict:
+        raise NotImplementedError
+
     def packet_session(self, account_id, target, message_id, packet):
         raise GatewayRejected('演示环境请用规则试算预览机器人流程')
 
@@ -678,6 +681,36 @@ class TelethonGateway(Gateway):
     def _message_chat(self, message):
         chat = getattr(message, 'chat_id', None)
         return self._peer_id(chat if chat is not None else getattr(message, 'peer_id', None))
+
+    async def read_message_sample(self, account_id, target, source, message_id):
+        expected = _canonical_id(target)
+        try:
+            if expected is None and target.casefold() != source.casefold():
+                expected = await self.resolve_target(account_id, target)
+            # Resolve public usernames afresh so a reassigned name cannot match a stale peer.
+            connection, entity = await self._resolve(account_id, source, full=source.startswith('@'))
+        except GatewayRejected:
+            raise GatewayRejected('无法找到消息所在对话，请确认任务账号可以访问',
+                                  code='message_chat_unavailable', status=422) from None
+        peer_id = self._peer_id(entity)
+        if expected is not None and peer_id != expected:
+            raise GatewayRejected('消息链接与任务的目标对话不一致', code='message_chat_mismatch', status=422)
+        try:
+            message = await connection.client.get_messages(entity, ids=message_id)
+        except Exception as error:
+            if getattr(error, 'code', None) in (420, 429):
+                raise GatewayRejected('Telegram 请求过于频繁，请稍后重试',
+                                      code='message_rate_limited', status=429) from None
+            raise GatewayRejected('无法读取原消息，请确认任务账号可以访问这条消息',
+                                  code='message_unavailable', status=422) from None
+        self._check_lease(account_id, connection)
+        if getattr(message, 'id', None) != message_id or self._message_chat(message) != peer_id:
+            raise GatewayRejected('原消息可能已删除，或任务账号无权查看',
+                                  code='message_unavailable', status=422)
+        sender = getattr(message, 'sender', None)
+        return dict(text=message_text(message), buttons=button_labels(message),
+                    sender=self._peer_id(getattr(message, 'sender_id', None)),
+                    sender_username=getattr(sender, 'username', None))
 
     def _is_bot_reply(self, message, bot_id, command):
         reply_to = getattr(message, 'reply_to_msg_id', None)

@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { FlaskConical, Send } from 'lucide-react'
 import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
-import { SampleInputs, SampleResult, useMessageSample } from './MessageSample'
+import {
+  OriginalMessage,
+  SampleInputs,
+  SampleResult,
+  useLinkedMessage,
+  useMessageSample,
+} from './MessageSample'
 import { packetOf } from './presets'
 import { QuizTrial } from './QuizTrial'
 import { navigate, useMutation } from '../../lib/hooks'
@@ -24,6 +30,8 @@ export function EventSimulator({
   const [eventResult, setEventResult] = useState<{ matched: boolean; run?: Run }>()
   const [invalid, setInvalid] = useState('')
   const mutation = useMutation()
+  const linked = useLinkedMessage(task.id)
+  const message = linked.link ? linked.message : sample.message
   const demo = session.mode === 'demo'
   const packet = packetOf(task)
   const reset = () => {
@@ -32,12 +40,20 @@ export function EventSimulator({
     setInvalid('')
     mutation.clearError()
   }
+  const editSample = () => {
+    if (!linked.message) return
+    sample.setText(linked.message.text)
+    sample.setButtons(linked.message.buttons)
+    sample.setSender(linked.message.sender ?? '')
+    linked.setLink(undefined)
+    reset()
+  }
   const simulate = () =>
     void mutation.run(
       (signal) =>
         request<MatchResult>(`/tasks/${endpointId(task.id)}/simulate`, {
           method: 'POST',
-          body: sample.message,
+          body: message,
           signal,
         }),
       {
@@ -82,7 +98,7 @@ export function EventSimulator({
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          simulate()
+          if (message && !mutation.busy) simulate()
         }}
       >
         <div className="dialog-body">
@@ -92,10 +108,30 @@ export function EventSimulator({
               ? '投递虚拟消息会在演示客户端中触发任务，不会访问真实 Telegram。'
               : '试算不会发送真实消息。'}
           </Notice>
-          {packet && packet.mode !== 'mini_app' && <QuizTrial />}
           <ErrorNotice error={mutation.error} />
           <fieldset disabled={mutation.busy} className="flat-fieldset">
-            <SampleInputs sample={sample} rule={task.match} reset={reset} />
+            <SampleInputs
+              sample={sample}
+              rule={task.match}
+              reset={reset}
+              linkInput={
+                session.mode === 'live'
+                  ? {
+                      onChange: linked.setLink,
+                      error: linked.error,
+                      detail: linked.message ? (
+                        <OriginalMessage message={linked.message} onEdit={editSample} />
+                      ) : linked.pending ? (
+                        <p className="field-hint" role="status">
+                          正在读取 Telegram 原消息…
+                        </p>
+                      ) : linked.error ? (
+                        <Button onClick={linked.retry}>重新读取</Button>
+                      ) : undefined,
+                    }
+                  : undefined
+              }
+            />
             {demo && !packet && (
               <Field
                 label="虚拟消息 ID（可选）"
@@ -120,6 +156,7 @@ export function EventSimulator({
             )}
           </fieldset>
           {result && <SampleResult result={result} />}
+          {packet && packet.mode !== 'mini_app' && <QuizTrial />}
           {eventResult && (
             <Notice tone={eventResult.matched ? 'success' : 'warning'}>
               <p>
@@ -143,7 +180,7 @@ export function EventSimulator({
           )}
         </div>
         <div className="dialog-footer">
-          <Button type="submit" icon={FlaskConical} busy={mutation.busy}>
+          <Button type="submit" icon={FlaskConical} busy={mutation.busy} disabled={!message}>
             只试算匹配
           </Button>
           {demo && !packet && (

@@ -337,6 +337,63 @@
 .fill-example {
   margin-bottom: 5px;
 }
+.message-preview {
+  margin-bottom: 16px;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: 13px;
+}
+.message-preview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.message-preview-heading .button {
+  padding-inline: 6px;
+  color: var(--blue);
+  font-size: inherit;
+}
+.message-preview-text {
+  margin: 4px 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message-preview-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 12px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.message-preview-details dt {
+  color: var(--muted);
+}
+.message-preview-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.message-preview-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.message-preview-buttons li {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: var(--surface);
+  white-space: pre-wrap;
+}
 .draft-recovery {
   position: fixed;
   display: flex;

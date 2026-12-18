@@ -1,15 +1,18 @@
 """Task configuration, manual confirmation and message simulation routes."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 import secrets
 import time
 
 from aiohttp import web
 
+from ..accounts.binding import same_revision
 from ..http_support import RUNTIME, SESSION, body, exact, revision
 from ..models import DomainError, TASK_FIELDS, match_message
 from ..packets.arithmetic import choose_arithmetic_option
 from ..runs.views import run_view
 from .configuration import create_task, update_task
+from .message_links import parse_message_link
 from .views import task_view, task_views
 
 
@@ -133,6 +136,39 @@ async def simulate(request):
     return web.json_response(match_message(task, *event_body(data)))
 
 
+async def message_sample(request):
+    rt = request.app[RUNTIME]
+    if rt.settings.mode != 'live':
+        raise DomainError('demo_unavailable', '演示环境请手动填写消息正文和按钮', 404)
+    data = await body(request)
+    exact(data, {'link'})
+    source, message_id = parse_message_link(data.get('link'))
+    task = rt.store.get_task(request.match_info['id'])
+    account = rt.store.get_account(task['account_id'])
+    gateway = rt.gateway
+    account_id = account['id']
+    if not account['enabled'] or not gateway.is_connected(account_id):
+        raise DomainError('account_offline', '请先连接任务使用的 Telegram 账号', 409)
+    generation = gateway.generation(account_id)
+    try:
+        async with asyncio.timeout(8):
+            sample = await gateway.read_message_sample(account_id, task['target'], source, message_id)
+    except TimeoutError:
+        raise DomainError('message_timeout', '读取原消息超时，请稍后重试', 504) from None
+    rt.auth.require(request)
+    if rt.store.get_task(task['id'])['revision'] != task['revision']:
+        raise DomainError('revision_conflict', '任务已更新，请刷新后重新读取消息', 409)
+    if (not same_revision(rt.store.get_account(account_id), account)
+            or generation != gateway.generation(account_id) or not gateway.is_connected(account_id)):
+        raise DomainError('account_changed', '账号或连接已变化，请重新读取消息', 409)
+    sender = sample['sender']
+    username = sample['sender_username']
+    if (task['match']['sender'] or '').startswith('@') and username:
+        sender = '@' + username.lstrip('@')
+    text, buttons, sender = event_body(dict(text=sample['text'], buttons=sample['buttons'], sender=sender))
+    return web.json_response(dict(text=text, buttons=buttons, sender=sender))
+
+
 async def demo_event(request):
     rt = request.app[RUNTIME]
     if rt.settings.mode != 'demo':
@@ -157,5 +193,6 @@ routes = [
     web.post('/api/tasks/simulate-quiz', simulate_quiz),
     web.patch('/api/tasks/{id}', change_task), web.delete('/api/tasks/{id}', change_task),
     web.post('/api/tasks/{id}/preview', preview), web.post('/api/tasks/{id}/run', run_task),
-    web.post('/api/tasks/{id}/simulate', simulate), web.post('/api/demo/events', demo_event),
+    web.post('/api/tasks/{id}/simulate', simulate), web.post('/api/tasks/{id}/message-sample', message_sample),
+    web.post('/api/demo/events', demo_event),
 ]
