@@ -25,9 +25,8 @@ export function AccountsPage() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">CONNECTIONS</p>
           <h1>账号管理</h1>
-          <p>每一个账号，都是任务开始的地方。</p>
+          <p>扫码连接 Telegram，选择在线账号来执行任务。</p>
         </div>
         <div className="heading-actions">
           {settings?.capabilities.qr_login && (
@@ -101,8 +100,11 @@ export function AccountsPage() {
       <div className="connection-notes">
         <Icon icon={Cable} size={20} />
         <div>
-          <h3>连接有状态，操作有边界</h3>
-          <p>停用账号将阻止新的任务执行。有关联任务的账号受到删除保护，请先调整或删除关联任务。</p>
+          <h3>账号与任务</h3>
+          <p>停用账号会暂停它的新任务。删除账号前，请先调整或删除关联任务。</p>
+          {accounts.some((account) => account.enabled && account.status === 'online') && (
+            <a className="text-link" href="#/tasks">前往任务中心创建签到或抢红包任务</a>
+          )}
         </div>
       </div>
       {adding && (

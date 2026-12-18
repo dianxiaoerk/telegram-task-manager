@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { FlaskConical, Send } from 'lucide-react'
 import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
-import { lines } from '../../lib/format'
+import { SampleInputs, SampleResult, useMessageSample } from './MessageSample'
 import { navigate, useMutation } from '../../lib/hooks'
 import type { MatchResult, Run, Task } from '../../types'
-import { Badge, Button, Dialog, ErrorNotice, Field, Notice } from '../../components/ui'
+import { Button, Dialog, ErrorNotice, Field, Notice } from '../../components/ui'
 export function EventSimulator({
   task,
   onClose,
@@ -16,11 +16,9 @@ export function EventSimulator({
   onEvent: () => void
 }) {
   const { session } = useWorkbench()
-  const [text, setText] = useState('')
-  const [buttons, setButtons] = useState('')
-  const [sender, setSender] = useState('')
+  const sample = useMessageSample()
+  const { result, setResult } = sample
   const [messageId, setMessageId] = useState('')
-  const [result, setResult] = useState<MatchResult>()
   const [eventResult, setEventResult] = useState<{ matched: boolean; run?: Run }>()
   const [invalid, setInvalid] = useState('')
   const mutation = useMutation()
@@ -36,11 +34,7 @@ export function EventSimulator({
       (signal) =>
         request<MatchResult>(`/tasks/${endpointId(task.id)}/simulate`, {
           method: 'POST',
-          body: {
-            text,
-            buttons: lines(buttons),
-            ...(sender.trim() ? { sender: sender.trim() } : {}),
-          },
+          body: sample.message,
           signal,
         }),
       {
@@ -61,9 +55,7 @@ export function EventSimulator({
           method: 'POST',
           body: {
             task_id: task.id,
-            text,
-            buttons: lines(buttons),
-            ...(sender.trim() ? { sender: sender.trim() } : {}),
+            ...sample.message,
             ...(messageId.trim() ? { message_id: Number(messageId) } : {}),
           },
           signal,
@@ -99,44 +91,7 @@ export function EventSimulator({
           </Notice>
           <ErrorNotice error={mutation.error} />
           <fieldset disabled={mutation.busy} className="flat-fieldset">
-            <Field label="消息正文" htmlFor="sim-text">
-              <textarea
-                id="sim-text"
-                rows={4}
-                value={text}
-                onChange={(event) => {
-                  setText(event.target.value)
-                  reset()
-                }}
-                placeholder="粘贴一条消息，检查是否命中规则"
-              />
-            </Field>
-            <Field label="消息上的按钮" htmlFor="sim-buttons" hint="每行一个完整按钮文字">
-              <textarea
-                id="sim-buttons"
-                rows={2}
-                value={buttons}
-                onChange={(event) => {
-                  setButtons(event.target.value)
-                  reset()
-                }}
-                placeholder="例如：立即参与"
-              />
-            </Field>
-            <Field
-              label="发送者（可选）"
-              htmlFor="sim-sender"
-              hint="使用发送者 ID 或 @用户名，用于匹配指定发送者的规则。"
-            >
-              <input
-                id="sim-sender"
-                value={sender}
-                onChange={(event) => {
-                  setSender(event.target.value)
-                  reset()
-                }}
-              />
-            </Field>
+            <SampleInputs sample={sample} rule={task.match} reset={reset} />
             {demo && (
               <Field
                 label="虚拟消息 ID（可选）"
@@ -160,24 +115,7 @@ export function EventSimulator({
               </Field>
             )}
           </fieldset>
-          {result && (
-            <div className="simulation-result" role="status">
-              <div className="inline-actions">
-                <strong>试算结果</strong>
-                <Badge tone={result.matched ? 'green' : 'amber'}>
-                  {result.matched ? '匹配成功' : '未匹配'}
-                </Badge>
-              </div>
-              {result.reasons.length > 0 && (
-                <ul>
-                  {result.reasons.map((reason, index) => (
-                    <li key={index}>{reason}</li>
-                  ))}
-                </ul>
-              )}
-              {result.selected_button && <p>选中按钮：{result.selected_button}</p>}
-            </div>
-          )}
+          {result && <SampleResult result={result} />}
           {eventResult && (
             <Notice tone={eventResult.matched ? 'success' : 'warning'}>
               <p>

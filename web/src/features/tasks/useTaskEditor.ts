@@ -1,11 +1,12 @@
 import { newIdentifier } from '../../lib/identifiers'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { endpointId, isRevisionConflict, request } from '../../lib/api'
 import { useMutation } from '../../lib/hooks'
-import { toDraft, toForm, validateForm } from '../../lib/taskForm'
+import { toDraft, toForm, validateDestination, validateForm } from '../../lib/taskForm'
 import type { TaskForm } from '../../lib/taskForm'
 import type { Account, Items, Task, TaskDraft } from '../../types'
 import { activeTaskConflicts, mergeTaskForms, taskPatch } from './taskChanges'
+import { presetForm, type Preset } from './presets'
 
 function fieldKey(key: string) {
   const step = /^steps[.](\d+)/.exec(key)
@@ -23,12 +24,24 @@ export function useTaskEditor(
   accounts: Account[],
   timezone: string,
   onSaved: (task: Task) => void,
+  preset?: Preset,
 ) {
+  const preferred = accounts.find((a) => a.enabled && a.status === 'online')
   const [base, setBase] = useState(() => ({
-    form: toForm(task, accounts.find((account) => account.enabled)?.id, timezone),
+    form: preset
+      ? presetForm(preset, preferred?.id || '', timezone)
+      : toForm(task, preferred?.id, timezone),
     revision: task?.revision,
   }))
   const [form, setForm] = useState(base.form)
+  const [choosing, setChoosing] = useState(!!preset)
+  // The create shortcut can open while the initial accounts query is pending.
+  useEffect(() => {
+    if (task || !preferred || base.form.account_id || form.account_id) return
+    const account_id = preferred.id
+    setForm((current) => ({ ...current, account_id }))
+    setBase((current) => ({ ...current, form: { ...current.form, account_id } }))
+  }, [task, preferred?.id, base.form.account_id, form.account_id])
   const [preview, setPreview] = useState<TaskDraft>()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [overlaps, setOverlaps] = useState<string[]>()
@@ -39,20 +52,40 @@ export function useTaskEditor(
   const missingAccount = !!form.account_id && !accounts.some((a) => a.id === form.account_id)
   const blocked = busy || conflict || missingAccount
   const dirty = JSON.stringify(form) !== JSON.stringify(base.form)
-  const activeOverlaps = overlaps === undefined ? undefined : activeTaskConflicts(overlaps, base.form, form)
+  const activeOverlaps =
+    overlaps === undefined ? undefined : activeTaskConflicts(overlaps, base.form, form)
   // A new editor means a new creation intent, even for an identical task.
   const creationKeys = useRef(new Map<string, string>())
 
-  function update<K extends keyof TaskForm>(key: K, value: TaskForm[K]) {
-    setForm((previous) => ({ ...previous, [key]: value }))
+  function change(fields: Partial<TaskForm>) {
+    setForm((previous) => ({ ...previous, ...fields }))
     setPreview(undefined)
     if (!conflict) mutation.clearError()
     setErrors((previous) => {
       const next = { ...previous }
-      delete next[key]
+      if ('kind' in fields) return {}
+      for (const key of Object.keys(fields)) delete next[key]
+      if ('steps' in fields) {
+        for (const key of Object.keys(next)) if (key.startsWith('step-')) delete next[key]
+      }
       delete next.form
       return next
     })
+  }
+
+  function update<K extends keyof TaskForm>(key: K, value: TaskForm[K]) {
+    change({ [key]: value })
+  }
+
+  function editDestination() {
+    setErrors({})
+    setPreview(undefined)
+    setChoosing(true)
+  }
+
+  function toggleEnabled(enabled: boolean) {
+    setForm((current) => ({ ...current, enabled }))
+    setPreview((current) => current && { ...current, enabled })
   }
 
   function reloadVersion() {
@@ -79,10 +112,25 @@ export function useTaskEditor(
   function openPreview(event: React.FormEvent) {
     event.preventDefault()
     if (blocked || preview) return
-    const invalid = validateForm(form)
+    const invalid = choosing ? validateDestination(form) : validateForm(form)
+    if (
+      preset &&
+      !accounts.some((a) => a.id === form.account_id && a.enabled && a.status === 'online')
+    ) {
+      invalid.account_id = '请在账号管理中连接账号，再选择在线账号。'
+      setChoosing(true)
+    }
+    if (preset === 'reply' && !choosing && !form.include.trim())
+      invalid.include = '请填写至少一个需要回复的关键词。'
+    if (preset === 'packet' && !choosing && !form.steps[0].value.trim())
+      invalid['step-0'] = '请填写群消息上的领取按钮文字。'
     setErrors(invalid)
     if (Object.keys(invalid).length) return
     mutation.clearError()
+    if (choosing) {
+      setChoosing(false)
+      return
+    }
     setPreview(toDraft(form))
   }
 
@@ -111,6 +159,7 @@ export function useTaskEditor(
         onError: (error) => {
           if (error.status === 409) {
             setPreview(undefined)
+            if (preset) setChoosing(true)
             if (isRevisionConflict(error)) setOverlaps(undefined)
           }
           if (error.status === 422) {
@@ -118,6 +167,7 @@ export function useTaskEditor(
               Object.entries(error.fields).map(([key, message]) => [fieldKey(key), message]),
             )
             setErrors(Object.keys(fields).length ? fields : { form: error.message })
+            if (preset && (fields.target || fields.account_id || fields.name)) setChoosing(true)
             setPreview(undefined)
           }
         },
@@ -127,7 +177,11 @@ export function useTaskEditor(
 
   return {
     form,
+    change,
     update,
+    choosing,
+    editDestination,
+    toggleEnabled,
     errors,
     dirty,
     missingAccount,

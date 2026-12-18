@@ -24,6 +24,15 @@ export interface TaskForm {
   daily_limit: string
   retract_after: string
 }
+
+// Only a public chat homepage can be converted without silently dropping a topic or a message ID.
+export function normalizeTarget(value: string) {
+  const text = value.trim()
+  const link = /^(?:https?:\/\/)?t\.me\/([a-z][a-z0-9_]{0,31})\/?$/i.exec(text)
+  return link && !/^(?:c|s|joinchat|share|addstickers|proxy|socks)$/i.test(link[1])
+    ? '@' + link[1]
+    : text
+}
 export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'): TaskForm {
   return {
     name: task?.name ?? '',
@@ -48,14 +57,19 @@ export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'):
     retract_after: task?.reply.retract_after == null ? '' : String(task.reply.retract_after),
   }
 }
-export function validateForm(form: TaskForm): Record<string, string> {
+export function validateDestination(form: TaskForm): Record<string, string> {
   const errors: Record<string, string> = {}
   if (!form.name.trim()) errors.name = '请填写任务名称。'
   else if ([...form.name.trim()].length > 80) errors.name = '任务名称最多 80 个字符。'
   if (!form.account_id) errors.account_id = '请选择执行账号。'
-  if (!form.target.trim()) errors.target = '请填写目标对话，例如 @example_bot 或对话 ID。'
-  else if (!validTarget(form.target))
-    errors.target = '请输入非零数字 ID 或 @用户名，不接受链接或裸用户名。'
+  if (!form.target.trim()) errors.target = '请先选择一个对话，或手动填写目标。'
+  else if (!validTarget(normalizeTarget(form.target)))
+    errors.target = '请使用群的 @用户名、公开群主页或非零数字 ID。私有群请从最近对话选择。'
+  return errors
+}
+
+export function validateForm(form: TaskForm): Record<string, string> {
+  const errors = validateDestination(form)
   if (form.kind === 'sign' && form.scheduled) {
     if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(form.time)) errors.time = '请填写有效的每日时间。'
     try {
@@ -74,6 +88,9 @@ export function validateForm(form: TaskForm): Record<string, string> {
     form.steps.forEach((step, index) => {
       if (form.kind === 'sign' && step.type === 'click' && !sent)
         errors[`step-${index}`] = '签到的点击步骤前必须有本次执行的发送指令。'
+      if (form.kind === 'sign' && step.type === 'click' && form.target.trim().startsWith('-'))
+        errors[`step-${index}`] =
+          '群组签到请删除点击步骤，保留发送指令。点击签到按钮仅支持机器人私聊。'
       if (step.type === 'send') sent = true
       if (step.type === 'wait') {
         if (
@@ -100,7 +117,7 @@ export function validateForm(form: TaskForm): Record<string, string> {
         errors[key] = '最多 40 项，每项最多 120 个字符。'
     }
   if (form.kind !== 'sign' && form.sender.trim() && !validTarget(form.sender))
-    errors.sender = '请输入非零数字 ID 或 @用户名。'
+    errors.sender = '指定发送者请用非零数字 ID 或 @用户名。'
   if (form.kind === 'reply') {
     if (!form.reply_text.trim()) errors.reply_text = '请填写回复内容。'
     else if ([...form.reply_text].length > 4096) errors.reply_text = '回复内容最多 4096 个字符。'
@@ -137,7 +154,7 @@ export function toDraft(form: TaskForm): TaskDraft {
     name: form.name.trim(),
     kind: form.kind,
     account_id: form.account_id,
-    target: form.target.trim(),
+    target: normalizeTarget(form.target),
     enabled: form.enabled,
     schedule:
       form.kind === 'sign' && form.scheduled

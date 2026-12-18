@@ -52,6 +52,7 @@ async function setup(page: Page) {
   const openNew = async () => {
     await page.reload()
     await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await dialog.getByRole('button', { name: '自定义任务' }).click()
     await dialog.getByLabel('任务名称 *').fill(name)
     await dialog.getByLabel('执行账号 *').selectOption(account.id)
     await dialog.getByLabel('目标对话 *').fill('@original_bot')

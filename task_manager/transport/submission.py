@@ -19,9 +19,23 @@ def message_text(message):
     return text if isinstance(text, str) else (getattr(message, 'message', '') or '')
 
 
+def iter_message_buttons(message):
+    """Prefer current markup even when Telethon's wrappers are unavailable or stale."""
+    if hasattr(message, 'reply_markup'):
+        # An edit may clear the keyboard while cached wrappers still exist.
+        rows = getattr(message.reply_markup, 'rows', None) or ()
+        keyboard = (row.buttons for row in rows)
+    else:
+        keyboard = getattr(message, 'buttons', None) or ()
+    for row in keyboard:
+        for button in row:
+            text = getattr(button, 'text', None)
+            if isinstance(text, str) and text.strip():
+                yield button
+
+
 def button_labels(message):
-    return [button.text for row in (getattr(message, 'buttons', None) or [])
-            for button in row if isinstance(getattr(button, 'text', None), str)]
+    return [button.text for button in iter_message_buttons(message)]
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Eye, Save } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, Save } from 'lucide-react'
 import { Button } from '../../components/ui'
 
 export function TaskEditorActions({
@@ -8,12 +8,20 @@ export function TaskEditorActions({
   blocked,
   onBack,
   onSave,
+  choosing,
+  previous,
+  enabled,
+  onEnable,
 }: {
   reviewing: boolean
   busy: boolean
   blocked: boolean
   onBack: () => void
   onSave: () => void
+  choosing: boolean
+  previous?: () => void
+  enabled?: boolean
+  onEnable: (enabled: boolean) => void
 }) {
   const lastTap = useRef<{ x: number; y: number; time: number } | null>(null)
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -29,6 +37,22 @@ export function TaskEditorActions({
       >
         {reviewing ? '返回编辑' : '取消'}
       </Button>
+      {previous && (
+        <Button icon={ArrowLeft} disabled={busy} onClick={previous}>
+          上一步
+        </Button>
+      )}
+      {reviewing && enabled !== undefined && (
+        <label className="save-enabled">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={busy}
+            onChange={(event) => onEnable(event.target.checked)}
+          />
+          保存后启用
+        </label>
+      )}
       {reviewing ? (
         <Button
           key="save"
@@ -61,7 +85,11 @@ export function TaskEditorActions({
             onSave()
           }}
         >
-          确认保存
+          {enabled === undefined ? '确认保存' : enabled ? '保存并启用' : '保存为停用'}
+        </Button>
+      ) : choosing ? (
+        <Button type="submit" variant="primary" icon={ArrowRight} disabled={blocked}>
+          下一步
         </Button>
       ) : (
         <Button

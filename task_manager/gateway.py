@@ -15,6 +15,7 @@ import asyncio
 import importlib
 import inspect
 import math
+import re
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
@@ -23,8 +24,12 @@ from typing import Any, Callable
 from .accounts.sessions import resolve_session
 from .transport import GatewayRejected, GatewayUncertain
 from .transport.submission import (
-    button_labels, current_submission, is_message_id as _message_id, message_text, submission_guard,
+    button_labels, current_submission, is_message_id as _message_id, iter_message_buttons,
+    message_text, submission_guard,
 )
+
+DIALOG_LIMIT = 100
+DIALOG_TIMEOUT = 8
 
 
 @dataclass
@@ -32,6 +37,13 @@ class _Connection:
     client: Any
     generation: int
     handlers: list = field(default_factory=list)
+    dialog_peers: dict[str, Any] = field(default_factory=dict, repr=False)
+    dialog_read: asyncio.Task | None = field(default=None, repr=False)
+
+    def finish_dialog_read(self, read):
+        self.dialog_read = None
+        if not read.cancelled():
+            read.exception()  # Also consume failures after the HTTP waiter has gone.
 
 
 @dataclass
@@ -143,6 +155,8 @@ class Gateway:
     async def _drop(self, slot):
         connection, slot.connection = slot.connection, None
         if connection is not None:
+            if connection.dialog_read is not None:
+                connection.dialog_read.cancel()
             await _release(connection.client, connection.handlers)
 
     async def connect(self, account: dict):
@@ -253,7 +267,39 @@ class Gateway:
     async def delete(self, account_id, target, message_id):
         raise NotImplementedError
 
-    async def resolve_target(self, account_id, target) -> str:
+    async def resolve_target(self, account_id, target, *, require_bot=False) -> str:
+        raise NotImplementedError
+
+    async def list_dialogs(self, account_id, *, guard: Callable[[], None] | None = None) -> dict:
+        connection = self._lease(account_id)
+        if connection.dialog_read is not None:
+            raise GatewayRejected('正在加载此账号的会话，请稍后重试', code='dialogs_busy', status=429)
+        read = connection.dialog_read = asyncio.create_task(self._read_dialogs(connection.client))
+        try:
+            # The HTTP deadline must not depend on the client's cancellation cleanup.
+            done, _ = await asyncio.wait({read}, timeout=DIALOG_TIMEOUT)
+            if not done:
+                raise TimeoutError
+            self._check_lease(account_id, connection)
+            if read.cancelled():
+                raise GatewayRejected('会话读取已中断，请重试', code='dialogs_unavailable', status=502)
+            page, peers = read.result()
+        except TimeoutError:
+            raise GatewayRejected('加载会话超时，请稍后重试', code='dialogs_timeout', status=504) from None
+        finally:
+            if read.done():
+                connection.finish_dialog_read(read)
+            else:
+                read.add_done_callback(connection.finish_dialog_read)
+                read.cancel()
+            # Recheck the session and binding even if a disconnect caused an RPC error.
+            if guard is not None and not asyncio.current_task().cancelling():
+                guard()
+        # Publish only typed input peers, atomically with the authorized page.
+        connection.dialog_peers = peers
+        return page
+
+    async def _read_dialogs(self, client) -> tuple[dict, dict]:
         raise NotImplementedError
 
     async def find_button_message(self, account_id, target, text, reply_to_message_id) -> int:
@@ -347,9 +393,19 @@ class FakeGateway(Gateway):
         self.calls.append(dict(type='delete', account_id=str(account_id),
                                target=str(target), message_id=message_id))
 
-    async def resolve_target(self, account_id, target):
+    async def resolve_target(self, account_id, target, *, require_bot=False):
         self._lease(account_id)
+        if require_bot and str(target).startswith('-'):
+            raise GatewayRejected('签到后点击按钮仅支持与机器人私聊')
         return str(target)
+
+    async def _read_dialogs(self, client):
+        return {'items': [
+            dict(id='-1002000000001', title='学习打卡群', kind='group', username='demo_study_group'),
+            dict(id='-1002000000002', title='社区活动群', kind='group', username=''),
+            dict(id='-1002000000003', title='周末交流群', kind='group', username=''),
+            dict(id='2000000004', title='每日签到机器人', kind='bot', username='demo_checkin_bot'),
+        ], 'truncated': False}, {}
 
     async def find_button_message(self, account_id, target, text, reply_to_message_id):
         if not _message_id(reply_to_message_id) or not isinstance(text, str) or not text:
@@ -464,6 +520,65 @@ class TelethonGateway(Gateway):
         except (AttributeError, TypeError, ValueError):
             return None
 
+    @staticmethod
+    def _dialog_kind(entity, types):
+        # A forbidden chat may still be labelled is_group by Telethon.
+        if isinstance(entity, types.Chat):
+            if not (entity.left or entity.deactivated or entity.migrated_to):
+                return 'group'
+        elif isinstance(entity, types.Channel) and not (entity.left or entity.monoforum):
+            if entity.banned_rights and entity.banned_rights.view_messages:
+                return None
+            if entity.megagroup or entity.gigagroup:
+                return 'group'
+            if entity.broadcast:
+                return 'channel'
+        elif isinstance(entity, types.User) and entity.bot is True and not (entity.deleted or entity.is_self):
+            return 'bot'
+        return None
+
+    def _dialog_page(self, dialogs):
+        telethon = self._telethon()
+        items, peers = [], {}
+        for dialog in dialogs[:DIALOG_LIMIT]:
+            entity = dialog.entity
+            kind = self._dialog_kind(entity, telethon.tl.types)
+            if not kind or type(entity.id) is not int or entity.id <= 0:
+                continue
+            try:
+                peer = telethon.utils.get_input_peer(entity)
+            except TypeError:
+                # Partial entities lack a usable access hash.
+                continue
+            marked = self._peer_id(peer)
+            if not marked or marked != _canonical_id(dialog.id) or marked in peers:
+                continue
+            username = (getattr(entity, 'username', None) or '').strip().lstrip('@')
+            if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,31}', username):
+                username = ''
+            title = telethon.utils.get_display_name(entity).strip() or username or marked
+            items.append(dict(id=marked, title=title, kind=kind, username=username))
+            peers[marked] = peer
+        total = getattr(dialogs, 'total', len(dialogs))
+        return dict(items=items, truncated=max(len(dialogs), total) > DIALOG_LIMIT), peers
+
+    async def _read_dialogs(self, client):
+        try:
+            dialogs = await client.get_dialogs(limit=DIALOG_LIMIT)
+            return self._dialog_page(dialogs)
+        except TimeoutError:
+            raise
+        except Exception as error:
+            code = getattr(error, 'code', None)
+            if code in (401, 403, 406) or isinstance(error, self._telethon().errors.AuthKeyNotFound):
+                raise GatewayRejected('请检查 Telegram 账号的授权和访问权限',
+                                      code='dialogs_forbidden', status=403) from None
+            if code in (420, 429):
+                raise GatewayRejected('Telegram 请求过于频繁，请稍后重试',
+                                      code='dialogs_rate_limited', status=429) from None
+            raise GatewayRejected('暂时无法读取 Telegram 会话，请稍后重试',
+                                  code='dialogs_unavailable', status=502) from None
+
     def _install_handlers(self, account_id, connection):
         if self.event_handler is None:
             return
@@ -510,7 +625,9 @@ class TelethonGateway(Gateway):
         numeric = _canonical_id(target)
         try:
             lookup = connection.client.get_entity if full else connection.client.get_input_entity
-            entity = await lookup(int(numeric) if numeric is not None else target)
+            # Bare IDs can collide in the client's in-memory entity cache.
+            key = connection.dialog_peers.get(numeric, int(numeric)) if numeric is not None else target
+            entity = await lookup(key)
         except Exception as error:
             raise GatewayRejected('无法解析目标，动作未提交') from error
         self._check_lease(account_id, connection)
@@ -520,13 +637,14 @@ class TelethonGateway(Gateway):
             raise GatewayRejected('无法核实目标类型和编号，动作未提交')
         return connection, entity
 
-    async def resolve_target(self, account_id, target):
+    async def resolve_target(self, account_id, target, *, require_bot=False):
         _, entity = await self._resolve(account_id, target, full=True)
+        if require_bot:
+            return self._bot_id(entity)
         return self._peer_id(entity)
 
     def _callback(self, message, text):
-        matches = [button for row in (getattr(message, 'buttons', None) or [])
-                   for button in row if getattr(button, 'text', None) == text]
+        matches = [button for button in iter_message_buttons(message) if button.text == text]
         if len(matches) != 1:
             raise GatewayRejected('按钮文字必须精确且唯一')
         button = getattr(matches[0], 'button', matches[0])

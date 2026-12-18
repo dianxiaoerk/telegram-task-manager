@@ -124,6 +124,37 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             next_date = datetime.fromisoformat(result[0]['next_run_at']).astimezone(ZoneInfo(zone)).date()
             self.assertEqual(next_date, day + timedelta(days=1))
 
+    async def test_unsaved_rule_simulation_uses_exact_match_without_creating_or_executing(self):
+        path = '/api/tasks/simulate'
+        message = dict(match={'include': ['红包'], 'exclude': ['领完'], 'buttons': ['立即领取']},
+                       text='群红包', buttons=['立即领取'])
+        self.assertEqual((await self.client.post(path, json=message)).status, 403)
+        for changes, expected in [({}, True), ({'text': '红包已领完'}, False),
+                                  ({'buttons': ['领取']}, False), ({'buttons': ['立即领取'] * 2}, False)]:
+            response = await self.client.post(path, headers=self.headers, json={**message, **changes})
+            self.assertEqual(response.status, 200)
+            self.assertEqual((await response.json())['matched'], expected)
+        for changes in [{'match': None}, {'match': {'arbitrary': 1}}, {'buttons': ['a'] * 31},
+                        {'target': '@ignored'}]:
+            response = await self.client.post(path, headers=self.headers, json={**message, **changes})
+            self.assertEqual(response.status, 422)
+        self.assertEqual(self.rt.store.list_tasks(), [])
+        self.assertEqual(self.rt.store.list_runs(), [])
+        self.assertEqual(self.rt.gateway.calls, [])
+
+    async def test_group_sign_rejects_bot_click_on_create_and_update_before_sending(self):
+        data = dict(name='签到', kind='sign', account_id=self.account['id'], target='-123',
+                    steps=[{'type': 'send', 'text': '签到'}, {'type': 'click', 'text': '签到'}])
+        result = await self.client.post('/api/tasks', headers=self.headers, json=data)
+        self.assertEqual(result.status, 422)
+        self.assertIn('target', (await result.json())['error']['fields'])
+        task = await self.task(target=data['target'])
+        result = await self.client.patch('/api/tasks/' + task['id'], headers=self.headers,
+                                         json={'revision': 1, 'steps': data['steps']})
+        self.assertEqual(result.status, 422)
+        self.assertEqual(self.rt.store.get_task(task['id'])['revision'], 1)
+        self.assertEqual(self.rt.gateway.calls, [])
+
     async def test_valid_large_task_can_be_submitted(self):
         task = await self.task(steps=[{'type': 'send', 'text': '字' * 4096}] * 20)
         self.assertEqual(len(task['steps']), 20)

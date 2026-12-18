@@ -15,6 +15,24 @@ async def accounts(request):
     return web.json_response({'items': [clean(a, SAFE_ACCOUNT) for a in rt.store.list_accounts()]})
 
 
+async def dialogs(request):
+    rt = request.app[RUNTIME]
+    account_id = request.match_info['id']
+    account = rt.store.get_account(account_id)
+    if not account['enabled'] or account['status'] != 'online' or not rt.gateway.is_connected(account_id):
+        raise DomainError('account_offline', '请先启用并连接账号', 409)
+    generation = rt.gateway.generation(account_id)
+
+    def verify_access():
+        rt.auth.require(request)
+        current = find_account(rt.store, account_id)
+        if (not same_revision(current, account) or not current['enabled'] or current['status'] != 'online'
+                or generation != rt.gateway.generation(account_id) or not rt.gateway.is_connected(account_id)):
+            raise DomainError('account_changed', '账号或连接已变化，请重新加载会话', 409)
+
+    return web.json_response(await rt.gateway.list_dialogs(account_id, guard=verify_access))
+
+
 async def demo_account(request):
     rt = request.app[RUNTIME]
     if rt.settings.mode != 'demo':
@@ -76,6 +94,7 @@ async def qr_change(request):
 
 routes = [
     web.get('/api/accounts', accounts), web.post('/api/accounts/demo', demo_account),
+    web.get('/api/accounts/{id}/dialogs', dialogs, allow_head=False),
     web.post('/api/accounts/qr', qr_create), web.get('/api/accounts/qr/{id}', qr_change),
     web.delete('/api/accounts/qr/{id}', qr_change), web.post('/api/accounts/qr/{id}/password', qr_change),
     web.patch('/api/accounts/{id}', change_account), web.delete('/api/accounts/{id}', change_account),

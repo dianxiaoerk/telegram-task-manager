@@ -43,9 +43,8 @@ export function RunsPage() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">ACTIVITY</p>
           <h1>运行记录</h1>
-          <p>从触发到每一步动作，完整了解任务的执行过程。</p>
+          <p>选择一次执行，查看触发原因和每一步的结果。</p>
         </div>
         <Button
           icon={RefreshCw}

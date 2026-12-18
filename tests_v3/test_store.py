@@ -52,7 +52,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(second['match']['include'], [])
         self.assertEqual(second['steps'][0]['text'], '/checkin')
         self.assertEqual(payload, original)
-        self.assertEqual(VERSION, '3.0.0-dev.1')
+        self.assertEqual(VERSION, '3.0.0-dev.2')
         self.assertNotEqual(new_id(), new_id())
         self.assertEqual(datetime.fromisoformat(utcnow()).utcoffset().total_seconds(), 0)
 

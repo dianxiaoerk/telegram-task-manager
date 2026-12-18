@@ -1,0 +1,203 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import type { Account, Session, Task } from '../../src/types'
+
+async function workspace(page: Page) {
+  await page.goto('/#/tasks')
+  expect((await (await page.request.get('/api/health')).json()).mode).toBe('demo')
+  await page.getByRole('button', { name: '进入演示工作台' }).click()
+  await expect(page.getByRole('heading', { name: '任务中心' })).toBeVisible()
+  const session: Session = await (await page.request.get('/api/session')).json()
+  expect(session.authenticated).toBe(true)
+  const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': session.csrf_token! }
+  const account: Account = await (
+    await page.request.post('/api/accounts/demo', {
+      headers,
+      data: { name: '向导测试 ' + crypto.randomUUID() },
+    })
+  ).json()
+  await page.reload()
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+  const tasks = async () => {
+    const result: { items: Task[] } = await (await page.request.get('/api/tasks')).json()
+    return result.items.filter((task) => task.account_id === account.id)
+  }
+  async function start(preset: string) {
+    await page.getByRole('button', { name: preset, exact: true }).click()
+    await dialog.getByLabel('执行账号 *').selectOption(account.id)
+    await dialog.getByRole('searchbox').fill('打卡')
+    await dialog.getByRole('button', { name: /学习打卡群/ }).click()
+    await expect(dialog.getByLabel('任务名称 *')).toHaveValue('学习打卡群 · ' + preset)
+    await button('下一步').click()
+  }
+  return { account, button, dialog, tasks, start }
+}
+
+test('首次配置直接显示预设，概览快捷入口等待账号加载并可恢复选群失败', async ({ page }) => {
+  const { button, dialog } = await workspace(page)
+  await page.route('**/api/tasks', (route) => route.fulfill({ json: { items: [] } }))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '配置指南' })).toBeVisible()
+  await expect(page.getByLabel('搜索任务')).toHaveCount(0)
+  await page.getByText('红包的关键词和按钮怎么填？').click()
+  await expect(page.getByText(/例如消息是/)).toBeVisible()
+  await page.route('**/api/overview', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.stats.total_tasks = data.stats.enabled_tasks = 0
+    await route.fulfill({ json: { ...data, recent_runs: [], upcoming: [] } })
+  })
+  await page.route(
+    '**/api/accounts/*/dialogs',
+    (route) =>
+      route.fulfill({
+        status: 504,
+        json: { error: { code: 'dialogs_timeout', message: '加载会话超时' } },
+      }),
+    { times: 1 },
+  )
+  await page.goto('/#/overview')
+  await page.getByRole('button', { name: '群组签到', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('加载会话超时')
+  await button('重新加载').click()
+  await expect(dialog.getByRole('button', { name: /学习打卡群/ })).toBeVisible()
+  await button('取消').click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('任务筛选下拉箭头内缩，窄屏和类型切换仍能正常使用', async ({ page }) => {
+  await workspace(page)
+  const filter = page.getByLabel('任务类型筛选')
+  const style = await filter.evaluate((el) => {
+    const css = getComputedStyle(el)
+    return {
+      padding: parseInt(css.paddingRight),
+      position: css.backgroundPosition,
+      appearance: css.appearance,
+    }
+  })
+  expect(style.appearance).toBe('none')
+  expect(style.padding).toBeGreaterThanOrEqual(36)
+  expect(style.position).toContain('12px')
+  await filter.selectOption('packet')
+  await page.getByLabel('任务状态筛选').selectOption('disabled')
+  await page.getByRole('button', { name: '清除筛选' }).click()
+  await expect(filter).toHaveValue('all')
+  await expect(page.getByLabel('任务状态筛选')).toHaveValue('all')
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+    .toBeLessThanOrEqual(1)
+})
+
+test('新任务输入后，关闭、取消和 Escape 直接退出，草稿可撤销且没有写入', async ({ page }) => {
+  const { button, dialog, tasks, account } = await workspace(page)
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await button('自定义任务').click()
+  await dialog.getByLabel('执行账号 *').selectOption(account.id)
+  const name = dialog.getByLabel('任务名称 *')
+  await name.fill('未保存的内容')
+  for (const method of ['关闭弹窗', '取消', 'Escape']) {
+    if (method === 'Escape') await page.keyboard.press(method)
+    else await button(method).click()
+    await expect(dialog).toHaveCount(0)
+    await page.getByRole('button', { name: '恢复草稿' }).click()
+    await expect(name).toHaveValue('未保存的内容')
+  }
+  await button('取消').click()
+  await page.getByRole('button', { name: '丢弃草稿' }).click()
+  await expect(page.getByRole('button', { name: '恢复草稿' })).toHaveCount(0)
+  expect(await tasks()).toHaveLength(0)
+})
+
+test('群组签到按账号选群，前进后退保留设置，停用保存后启用并手动执行', async ({ page }) => {
+  const { start, dialog, button, tasks } = await workspace(page)
+  await start('群组签到')
+  await expect(dialog.getByLabel('执行时间')).toHaveValue('09:00')
+  await button('/checkin').click()
+  await dialog.getByText('每天在指定时间运行').click()
+  await button('上一步').click()
+  await expect(dialog.getByText('学习打卡群', { exact: true })).toBeVisible()
+  await button('下一步').click()
+  await expect(dialog.getByLabel('签到指令 *')).toHaveValue('/checkin')
+  await button('预览任务摘要').click()
+  await expect(dialog.getByText('仅手动执行')).toBeVisible()
+  await button('保存为停用').click()
+  await expect(dialog).toHaveCount(0)
+  expect(await tasks()).toMatchObject([
+    {
+      target: '-1002000000001',
+      kind: 'sign',
+      enabled: false,
+      schedule: null,
+      steps: [{ type: 'send', text: '/checkin' }],
+    },
+  ])
+  const detail = page.locator('.task-detail')
+  await expect(detail.getByRole('button', { name: '执行一次' })).toBeDisabled()
+  await detail.getByRole('switch').click()
+  await detail.getByRole('button', { name: '执行一次' }).click()
+  await button('确认执行').click()
+  await expect(page.getByRole('dialog', { name: '执行详情' })).toBeVisible()
+})
+
+test('红包预设只填一处按钮，保存前试算，实际模拟事件只点击对应回调', async ({ page }) => {
+  const { start, button, dialog, tasks } = await workspace(page)
+  await start('群组抢红包')
+  await dialog.getByLabel('领取按钮文字 *').fill('  🎁 立即抢  ')
+  await button('预览任务摘要').click()
+  await dialog.getByText('用群消息试算').click()
+  await button('按规则填入示例').click()
+  await dialog.getByLabel('消息正文').fill('红包已领完')
+  await button('只试算匹配').click()
+  await expect(dialog.getByText('未匹配', { exact: true })).toBeVisible()
+  await dialog.getByLabel('消息正文').fill('群红包来了')
+  await button('只试算匹配').click()
+  await expect(dialog.getByText('匹配成功', { exact: true })).toBeVisible()
+  expect(await tasks()).toHaveLength(0)
+  await dialog.getByText('保存后启用', { exact: true }).click()
+  await button('保存并启用').click()
+  await expect(dialog).toHaveCount(0)
+  expect(await tasks()).toMatchObject([
+    {
+      kind: 'monitor',
+      enabled: true,
+      match: { buttons: ['🎁 立即抢'] },
+      steps: [{ type: 'click', text: '🎁 立即抢' }],
+    },
+  ])
+  await page.getByRole('button', { name: '匹配试算' }).click()
+  await button('按规则填入示例').click()
+  await button('投递虚拟消息').click()
+  await button('查看本次执行').click()
+  await expect(page.getByRole('dialog', { name: '执行详情' })).toContainText('已提交')
+})
+
+test('选择目标后切换账号须重新选群，找不到群可用公开群链接', async ({ page }) => {
+  const { start, dialog, button, tasks, account } = await workspace(page)
+  await start('关键词回复')
+  await button('上一步').click()
+  const select = dialog.getByLabel('执行账号 *')
+  await select.selectOption({ index: 1 })
+  await expect(select).not.toHaveValue(account.id)
+  await button('下一步').click()
+  await expect(dialog.getByText(/请先选择一个对话/).first()).toBeVisible()
+  await select.selectOption(account.id)
+  await button('手动输入').click()
+  await dialog.getByLabel('目标对话 *').fill('https://t.me/demo_group')
+  await button('下一步').click()
+  await dialog.getByLabel('触发关键词 *').fill('资料在哪')
+  await dialog.getByLabel('回复内容 *').fill('请看群公告')
+  await button('预览任务摘要').click()
+  await button('保存为停用').click()
+  await expect(dialog).toHaveCount(0)
+  expect(await tasks()).toMatchObject([
+    {
+      kind: 'reply',
+      target: '@demo_group',
+      enabled: false,
+      match: { include: ['资料在哪'] },
+      reply: { text: '请看群公告', daily_limit: 1 },
+    },
+  ])
+})

@@ -12,6 +12,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { useWorkbench } from '../context'
+import { TaskPresets } from '../features/tasks/TaskPresets'
 import { dateTime, kindLabel, timeOnly } from '../lib/format'
 import { navigate, useResource } from '../lib/hooks'
 import type { Overview } from '../types'
@@ -35,11 +36,8 @@ export function OverviewPage() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">YOUR WORKSPACE, IN ORDER</p>
-          <h1>
-            工作概览<span className="heading-period">.</span>
-          </h1>
-          <p>一眼看清今天，让每一项日常都有序发生。</p>
+          <h1>工作概览</h1>
+          <p>查看账号连接、今日执行和接下来的签到计划。</p>
         </div>
         <Button variant="primary" icon={Plus} onClick={() => navigate('tasks', { new: '1' })}>
           新建任务
@@ -76,7 +74,7 @@ export function OverviewPage() {
                 label: '今日执行',
                 value: data.stats.today_runs,
                 icon: Activity,
-                detail: `${data.stats.success_runs} 次由服务确认成功`,
+                detail: '含手动、定时和消息触发',
                 tone: 'blue',
               },
               {
@@ -116,91 +114,100 @@ export function OverviewPage() {
               <Badge tone="amber">不会连接真实 Telegram</Badge>
             </div>
           )}
-          <div className="overview-grid">
-            <section className="panel activity-panel">
-              <SectionHeading
-                title="最近的执行"
-                children="每一次触发，每一步都有记录。"
-                action={<TextLink href="#/runs">全部记录</TextLink>}
-              />
-              {data.recent_runs.length ? (
-                <div className="activity-list">
-                  {data.recent_runs.map((run) => (
-                    <button
-                      type="button"
-                      className="activity-row"
-                      key={run.id}
-                      onClick={() => navigate('runs', { run: run.id })}
-                    >
-                      <span className="activity-mark">
-                        <Icon icon={run.kind === 'sign' ? CheckCheck : Activity} size={18} />
-                      </span>
-                      <span className="activity-main">
-                        <strong>{run.task_name}</strong>
-                        <small>
-                          {run.account_name} <span>·</span> {dateTime(run.created_at)}
-                        </small>
-                      </span>
-                      <RunBadge status={run.status} />
-                      <Icon icon={ChevronRight} size={16} />
-                    </button>
-                  ))}
-                </div>
+          {!data.stats.total_tasks && (
+            <section className="overview-start">
+              <h2>{data.stats.online_accounts ? '创建第一个任务' : '先连接执行账号'}</h2>
+              {data.stats.online_accounts ? (
+                <TaskPresets onChoose={(preset) => navigate('tasks', { new: '1', preset })} />
               ) : (
-                <Empty
-                  icon={Activity}
-                  title="今天的有序，从一次执行开始"
-                  action={<TextLink href="#/tasks">前往任务中心</TextLink>}
-                >
-                  任务开始运行后，最近的执行会出现在这里。
-                </Empty>
+                <TextLink href="#/accounts">前往账号管理</TextLink>
               )}
             </section>
-            <section className="panel upcoming-panel">
-              <SectionHeading
-                title="接下来的计划"
-                children="按任务配置的时区准时触发。"
-                action={<Icon icon={CalendarClock} />}
-              />
-              {data.upcoming.length ? (
-                <div className="upcoming-list">
-                  {data.upcoming.map((task) => (
-                    <button
-                      type="button"
-                      className="upcoming-row"
-                      key={task.id}
-                      onClick={() => navigate('tasks', { task: task.id })}
-                    >
-                      <span className="upcoming-time">
-                        <strong>{task.schedule?.time || timeOnly(task.next_run_at)}</strong>
-                        <span>{task.schedule?.timezone || '本地时间'}</span>
-                      </span>
-                      <span>
-                        <strong>{task.name}</strong>
-                        <small>
-                          {accounts.find((account) => account.id === task.account_id)?.name ||
-                            kindLabel[task.kind]}
-                        </small>
-                      </span>
-                      <Icon icon={ArrowUpRight} size={17} />
-                    </button>
-                  ))}
+          )}
+          {(data.stats.total_tasks > 0 || data.recent_runs.length > 0) && (
+            <div className="overview-grid">
+              <section className="panel activity-panel">
+                <SectionHeading
+                  title="最近的执行"
+                  action={<TextLink href="#/runs">全部记录</TextLink>}
+                />
+                {data.recent_runs.length ? (
+                  <div className="activity-list">
+                    {data.recent_runs.map((run) => (
+                      <button
+                        type="button"
+                        className="activity-row"
+                        key={run.id}
+                        onClick={() => navigate('runs', { run: run.id })}
+                      >
+                        <span className="activity-mark">
+                          <Icon icon={run.kind === 'sign' ? CheckCheck : Activity} size={18} />
+                        </span>
+                        <span className="activity-main">
+                          <strong>{run.task_name}</strong>
+                          <small>
+                            {run.account_name} <span>·</span> {dateTime(run.created_at)}
+                          </small>
+                        </span>
+                        <RunBadge status={run.status} />
+                        <Icon icon={ChevronRight} size={16} />
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty
+                    icon={Activity}
+                    title="暂时没有运行记录"
+                    action={<TextLink href="#/tasks">前往任务中心</TextLink>}
+                  >
+                    任务开始运行后，最近的执行会出现在这里。
+                  </Empty>
+                )}
+              </section>
+              <section className="panel upcoming-panel">
+                <SectionHeading
+                  title="接下来的计划"
+                  children="按任务配置的时区准时触发。"
+                  action={<Icon icon={CalendarClock} />}
+                />
+                {data.upcoming.length ? (
+                  <div className="upcoming-list">
+                    {data.upcoming.map((task) => (
+                      <button
+                        type="button"
+                        className="upcoming-row"
+                        key={task.id}
+                        onClick={() => navigate('tasks', { task: task.id })}
+                      >
+                        <span className="upcoming-time">
+                          <strong>{task.schedule?.time || timeOnly(task.next_run_at)}</strong>
+                          <span>{task.schedule?.timezone || '本地时间'}</span>
+                        </span>
+                        <span>
+                          <strong>{task.name}</strong>
+                          <small>
+                            {accounts.find((account) => account.id === task.account_id)?.name ||
+                              kindLabel[task.kind]}
+                          </small>
+                        </span>
+                        <Icon icon={ArrowUpRight} size={17} />
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty icon={Clock3} title="暂时没有定时计划">
+                    签到任务开启每日计划后，这里会显示下次执行时间。
+                  </Empty>
+                )}
+                <div className="panel-bottom-note">
+                  <Icon icon={Clock3} size={15} />
+                  <span>每日计划的手动与定时执行共享当日预留。</span>
                 </div>
-              ) : (
-                <Empty icon={Clock3} title="暂时没有定时计划">
-                  创建签到任务并开启每日计划，让日常自动发生。
-                </Empty>
-              )}
-              <div className="panel-bottom-note">
-                <Icon icon={Clock3} size={15} />
-                <span>每日计划的手动与定时执行共享当日预留。</span>
-              </div>
-            </section>
-          </div>
+              </section>
+            </div>
+          )}
           <div className="overview-footer">
-            <Notice>
-              执行状态如实保留。“已提交”表示接口已返回，业务成功以服务确认为准；结果未知时不会自动重试。
-            </Notice>
+            <Notice>「已提交」表示客户端已响应请求。请在目标对话核对签到或领取结果。</Notice>
             <span className="sync-note">页面可见时，每 4 秒同步</span>
           </div>
         </>

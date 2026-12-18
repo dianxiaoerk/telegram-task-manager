@@ -3,13 +3,11 @@ import type { ErrorInfo, ReactNode } from 'react'
 import {
   Activity,
   ArrowRight,
-  CheckCheck,
   ChevronRight,
   Ellipsis,
   LayoutGrid,
   ListChecks,
   LogOut,
-  Radio,
   Settings2,
   ShieldCheck,
   UsersRound,
@@ -37,6 +35,8 @@ import { TasksPage } from './pages/Tasks'
 import { AccountsPage } from './pages/Accounts'
 import { RunsPage } from './pages/Runs'
 import { SettingsPage } from './pages/Settings'
+import { presetNames, presets } from './features/tasks/presets'
+import { presetIcons } from './features/tasks/TaskPresets'
 
 const nav = [
   { page: 'overview' as Page, name: '工作概览', short: '概览', icon: LayoutGrid },
@@ -163,30 +163,21 @@ function Login({
       </header>
       <main className="login-layout">
         <section className="login-intro">
-          <p className="eyebrow">A LITTLE ORDER, EVERY DAY.</p>
           <h1>
-            让每一件小事，
-            <br />
-            都有自己的<span>节奏。</span>
+            <span>Telegram</span> 任务工作台
           </h1>
           <p className="login-description">
-            签到、监听、回复。
-            <br />
-            一个清晰的工作空间，安排你的 Telegram 日常。
+            登录后选择账号和群组，从预设开始配置。
           </p>
           <div className="login-features">
-            {[
-              { icon: CheckCheck, title: '日常有序', text: '把重复操作编排为可控的任务' },
-              { icon: Radio, title: '响应及时', text: '让匹配的消息触发合适的动作' },
-              { icon: Activity, title: '过程清晰', text: '从触发到结果，每一步都有记录' },
-            ].map((item) => (
-              <div key={item.title}>
+            {presetNames.map((preset) => (
+              <div key={preset}>
                 <span>
-                  <Icon icon={item.icon} size={22} />
+                  <Icon icon={presetIcons[preset]} size={22} />
                 </span>
                 <p>
-                  <strong>{item.title}</strong>
-                  <small>{item.text}</small>
+                  <strong>{presets[preset].title}</strong>
+                  <small>{presets[preset].description}</small>
                 </p>
               </div>
             ))}
@@ -194,12 +185,11 @@ function Login({
         </section>
         <section className="login-card" aria-labelledby="login-title">
           <div className="login-card-heading">
-            <span className="eyebrow">WELCOME TO YOUR WORKSPACE</span>
-            <h2 id="login-title">让日常，从容开始</h2>
+            <h2 id="login-title">{demo ? '体验工作台' : '管理员登录'}</h2>
             <p>
               {demo
-                ? '进入演示工作台，探索完整的任务流程。'
-                : '登录你的工作空间，继续安排今天的日常。'}
+                ? '在演示账号上测试任务配置。'
+                : '使用工作台的管理员账号和密码登录。'}
             </p>
           </div>
           {expired && <Notice tone="warning">登录会话已过期，请重新登录以继续操作。</Notice>}
@@ -280,7 +270,7 @@ function Login({
         </section>
       </main>
       <footer className="login-footer">
-        <span>序 · 把日常交给秩序</span>
+        <span>序 · Telegram 工作台</span>
         <span>{session?.version || 'TELEGRAM WORKSPACE'}</span>
       </footer>
     </div>
@@ -346,9 +336,6 @@ function Workspace({
           <a href="#/overview" aria-label="序，返回概览" className="brand-link">
             <Brand />
           </a>
-          <div className="workspace-label">
-            工作空间<span>WORKSPACE</span>
-          </div>
           <nav className="desktop-nav" aria-label="主导航">
             {nav.map((item) => (
               <a
@@ -359,9 +346,6 @@ function Workspace({
               >
                 <Icon icon={item.icon} size={20} />
                 <span>{item.name}</span>
-                {item.page === 'tasks' && (
-                  <ChevronRight size={14} aria-hidden="true" className="nav-arrow" />
-                )}
               </a>
             ))}
           </nav>
@@ -380,14 +364,14 @@ function Workspace({
                       ? `${online} 个账号在线`
                       : '正在连接工作空间'}
                 </strong>
-                <small>{session.mode === 'demo' ? '演示工作空间' : '本地工作空间'}</small>
+                <small>{session.mode === 'demo' ? '演示工作空间' : 'Telegram 连接'}</small>
               </div>
             </div>
             <div className="sidebar-user">
               <span className="user-avatar">{initial(session.user?.username || 'admin')}</span>
               <div>
                 <strong>{session.user?.username || '管理员'}</strong>
-                <small>工作空间管理员</small>
+                <small>管理员</small>
               </div>
               <Button
                 variant="ghost"

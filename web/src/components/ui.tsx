@@ -175,9 +175,8 @@ export function Dialog({
     const previous = document.activeElement as HTMLElement | null
     if (dialog && !dialog.open) {
       dialog.showModal()
-      const target = dialog.querySelector<HTMLElement>(
-        '[autofocus], input:not([type="hidden"]), textarea, select',
-      )
+      const target = dialog.querySelector<HTMLElement>('[data-dialog-focus]') ||
+        dialog.querySelector<HTMLElement>('[autofocus], input:not([type="hidden"]), textarea, select')
       target?.focus({ preventScroll: true })
       dialog.scrollTop = 0
     }

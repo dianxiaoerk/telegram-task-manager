@@ -57,9 +57,8 @@ export function SettingsPage() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">PREFERENCES</p>
           <h1>工作空间设置</h1>
-          <p>查看服务的运行环境，以及当前真正可用的能力。</p>
+          <p>查看时区、Telegram 连接和可用功能。</p>
         </div>
         <Badge>只读配置</Badge>
       </div>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { toDraft, toForm, validateForm } from '../src/lib/taskForm'
 import { lines, runLabel, runTone } from '../src/lib/format'
+import { hasLinkedButton, packetButton, presetForm } from '../src/features/tasks/presets'
 const valid = () => ({
   ...toForm(undefined, 'account-1'),
   name: '每日签到',
@@ -8,6 +9,26 @@ const valid = () => ({
   steps: [{ id: 's1', type: 'send' as const, value: '/sign' }],
 })
 describe('任务草稿与服务边界', () => {
+  it('红包按钮的动作和触发匹配共享去空格后的完整文字，保留正文内部空格', () => {
+    const form = presetForm('packet', 'account-1', 'Asia/Shanghai')
+    const draft = toDraft({ ...form, ...packetButton(form, '  🎁 立即 领取  '), target: '-123' })
+    expect(hasLinkedButton(draft)).toBe(true)
+    expect(draft.match.buttons).toEqual(['🎁 立即 领取'])
+    expect(draft.steps).toEqual([{ type: 'click', text: '🎁 立即 领取' }])
+    expect(draft.enabled).toBe(false)
+    expect(draft.schedule).toBeNull()
+  })
+  it('群组签到预设只发送消息，禁止把私聊机器人的点击步骤加到群组', () => {
+    const form = { ...presetForm('sign', 'account-1', 'Asia/Shanghai'), target: '-1002000000001' }
+    expect(toDraft(form)).toMatchObject({
+      enabled: false,
+      steps: [{ type: 'send', text: '签到' }],
+      schedule: { time: '09:00', timezone: 'Asia/Shanghai' },
+    })
+    expect(
+      validateForm({ ...form, steps: [...form.steps, { id: 'b', type: 'click', value: '签到' }] }),
+    ).toHaveProperty('step-1')
+  })
   it('将表单转换为严格白名单的 snake_case 草稿', () => {
     expect(toDraft(valid())).toEqual({
       name: '每日签到',
@@ -87,8 +108,22 @@ describe('任务草稿与服务边界', () => {
       }),
     ).toHaveProperty('include')
   })
-  it.each(['test_bot', 'https://t.me/test_bot', '0'])('不接受无效目标 %s', (target) =>
+  it.each([
+    'test_bot',
+    'https://t.me/+invite',
+    'https://t.me/test_bot/123',
+    'https://t.me/c/',
+    '0',
+  ])('不接受无效目标 %s', (target) =>
     expect(validateForm({ ...valid(), target })).toHaveProperty('target'),
+  )
+  it.each(['https://t.me/test_bot', 't.me/test_bot/', '  @test_bot  '])(
+    '公开对话 %s 转换为 API 接受的目标',
+    (target) => {
+      const input = { ...valid(), target }
+      expect(validateForm(input)).toEqual({})
+      expect(toDraft(input).target).toBe('@test_bot')
+    },
   )
   it('已提交不标成成功，也不使用绿色成功标记', () => {
     expect(runLabel.submitted).toBe('已提交')

@@ -1,6 +1,6 @@
 # 新版运行与恢复
 
-当前为开发版本 3.0.0-dev.1。默认先使用演示环境验收；本文记录正式适配器的配置方式，不表示已获生产上线或真实 Telegram 动作授权。
+当前为开发版本 3.0.0-dev.2。本文记录演示环境和正式适配器的配置方式。真实账号测试环境使用独立的 live 工作区。
 
 ## 运行
 
@@ -30,7 +30,7 @@
 | TGM_R2_ACCESS_KEY_ID / TGM_R2_SECRET_ACCESS_KEY | 仅供显式备份命令使用的 R2 访问凭据，不写入文件或日志 |
 | TGM_R2_PREFIX | 可选的对象前缀，默认为空 |
 
-不自动读取 .env，不复用旧环境变量、服务名或 session。真实凭据只放在受限运行配置中，不放入源码、命令示例或交接文档。HTTP 反代使用显式 TGM_PUBLIC_ORIGIN 校验浏览器来源，不盲目信任转发头；本轮尚未配置反向代理或 systemd 发布。
+应用从运行环境读取 TGM 变量，独立保存登录会话。正式测试实例的 systemd 配置在 `deploy/systemd/tgm-v3-live.service`。通过 SSH 本地转发访问时，TGM_PUBLIC_ORIGIN 与浏览器实际使用的来源一致。真实凭据只放在受限运行配置中。
 
 ## 状态含义与限制
 
@@ -59,7 +59,7 @@
 
 ## 长期备份与恢复要求
 
-遵循用户跨项目规则：数据库、应用数据、账号 session 和服务状态备份保存到 Cloudflare R2，优先沿用该服务已有仓库与保留策略；密钥、必要接入配置和文档备份保存到 iCloud 服务器/。本轮只有可重建演示数据，未创建生产数据备份或接入 R2。
+数据库、应用数据、账号 session 和服务状态备份保存到 Cloudflare R2，密钥、接入配置和文档备份保存到 iCloud 服务器/。正式测试实例通过 `tgm-v3-live-backup.timer` 调用 `scripts/backup_v3_live_restic.py`，使用独立的 `tgm-v3-live` 标签。Restic 恢复出的快照支持下方的 verify 和 restore 操作。
 
 ### 本地一致快照
 
@@ -85,7 +85,7 @@ TGM_BACKUP_ENCRYPTION_KEY=... \
   .venv/bin/python scripts/backup_v3.py upload /private/tmp/tgm-snapshot
 ```
 
-上传器使用 R2 的 S3 签名请求，错误信息不包含密钥。当前未配置真实 R2 凭据，测试使用假传输验证上传和恢复。上传输出的 `prefix` 是下载定位符。
+此命令行上传器使用 R2 的 S3 签名请求，错误信息不包含密钥。测试使用假传输验证上传和恢复。上传输出的 `prefix` 是下载定位符。
 
 快照工具持有与 Runtime 相同的独占锁，服务仍在运行时无法复制会话。清单校验包含数据库版本、必要结构、外键和正式账号会话，目录无法读取时整次失败。快照格式仍为 v1，可原样保存并验证 schema v1 或 v2。恢复目标必须位于源快照目录之外，发布时再次保证目标不存在。
 

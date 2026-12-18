@@ -109,6 +109,13 @@ def event_body(data):
     return text, buttons, sender
 
 
+async def simulate_draft(request):
+    """Check an unsaved rule with the same matcher as a saved task."""
+    data = await body(request)
+    exact(data, {'match', 'text', 'buttons', 'sender'})
+    return web.json_response(match_message({'match': data.get('match')}, *event_body(data)))
+
+
 async def simulate(request):
     rt = request.app[RUNTIME]
     data = await body(request)
@@ -137,6 +144,7 @@ async def demo_event(request):
 
 routes = [
     web.get('/api/tasks', tasks), web.post('/api/tasks', tasks),
+    web.post('/api/tasks/simulate', simulate_draft),
     web.patch('/api/tasks/{id}', change_task), web.delete('/api/tasks/{id}', change_task),
     web.post('/api/tasks/{id}/preview', preview), web.post('/api/tasks/{id}/run', run_task),
     web.post('/api/tasks/{id}/simulate', simulate), web.post('/api/demo/events', demo_event),

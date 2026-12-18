@@ -773,6 +773,15 @@ class TelethonGatewayTests(AsyncCase):
         self.assertEqual(await task, {'message_id': 501})
         self.assertEqual(len(client.sends), 1)
 
+    async def test_sign_callback_target_requires_private_bot_before_saving(self):
+        client = await self.connected(entity=User(777))
+        self.assertEqual(await self.gateway.resolve_target('one', '@sign_bot', require_bot=True), '777')
+        for peer in (User(222, bot=False), Peer(-333)):
+            client.entity = peer
+            with self.assertRaises(GatewayRejected):
+                await self.gateway.resolve_target('one', '@some_target', require_bot=True)
+        self.assertFalse(client.reads or client.sends or client.requests)
+
     async def test_resolve_target_returns_canonical_id_with_no_message_reads(self):
         client = await self.connected(entity=Peer(-10012345))
         self.assertEqual(await self.gateway.resolve_target('one', '@channel'), '-10012345')

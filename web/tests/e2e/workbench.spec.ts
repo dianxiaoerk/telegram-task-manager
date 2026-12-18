@@ -8,7 +8,7 @@ async function login(page: Page) {
   const health = await (await page.request.get('/api/health')).json()
   expect(health.mode, '只允许连接 demo 后端').toBe('demo')
   await page.getByRole('button', { name: '进入演示工作台' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: '工作概览.' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '工作概览', exact: true })).toBeVisible()
   await expect(page.locator('.topbar').getByText('演示环境')).toBeVisible()
 }
 async function overflow(page: Page) {
@@ -37,6 +37,7 @@ async function beginTask(
 ) {
   await page.goto('/#/tasks')
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '自定义任务' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('任务名称 *').fill(name)
   if (kind !== 'sign')

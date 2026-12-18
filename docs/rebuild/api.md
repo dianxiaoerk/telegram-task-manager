@@ -6,12 +6,16 @@
 - POST /auth/login {username,password} → session；POST /auth/demo → session（仅 demo）；POST /auth/logout → {ok:true}
 - GET /overview → {stats:{total_tasks,enabled_tasks,online_accounts,today_runs,success_runs,attention_runs},recent_runs:[Run],upcoming:[Task],mode}
 - GET /accounts → {items:[Account]}；POST /accounts/demo {name} → Account
+- GET /accounts/{id}/dialogs → `{items: Array<{id:string,title:string,kind:'group'|'channel'|'bot',username:string}>, truncated:boolean}`。仅登录管理员可用，无需请求体。用户打开选择器时按需加载，切换账号后丢弃旧列表和迟到响应。将选中的 `id` 原样作为任务 `target`，保留带类型的字符串编号。`username` 为空串或不含 `@` 前缀。
+  - 仅使用已启用账号的现有在线连接，按 Telegram 会话顺序（含置顶）检查最近 100 个会话。只列出已加入的群、超级群、频道及机器人，不返回普通私聊、消息、手机号或访问凭据。筛选前的会话总数超过 100 时 `truncated=true`，此时列表可能为空。demo 提供 3 个合成群和 1 个机器人，可用于创建任务和模拟事件。
+  - 登录失效返回 401，账号不存在返回 404。停用或离线返回 409 `account_offline`，读取期间账号或连接变化返回 409 `account_changed`。Telegram 授权或权限不足返回 403 `dialogs_forbidden`，同一连接已有读取请求或 Telegram 限流分别返回 429 `dialogs_busy`、`dialogs_rate_limited`。上游读取失败返回 502 `dialogs_unavailable`，超时（8 秒）返回 504 `dialogs_timeout`。
 - PATCH /accounts/{id} {revision,enabled?,name?} → Account；DELETE /accounts/{id} {revision} → {ok:true}，有关联任务、执行中动作或未完成撤回时拒绝。相同账号重新登录后 revision 继续递增。
 - POST /accounts/qr → {id,status,url?,expires_at}；GET /accounts/qr/{id} 同结构；POST /accounts/qr/{id}/password {password}；DELETE /accounts/qr/{id}。挑战属于当前 session，demo 是明确模拟登录。
 - GET /tasks → {items:[Task]}；POST /tasks TaskDraft → Task；PATCH /tasks/{id} {revision,...TaskDraft} → Task；DELETE /tasks/{id} {revision} → {ok:true}
 - POST /tasks/{id}/preview {revision} → {token,expires_at,task:Task,warnings:[string]}
 - POST /tasks/{id}/run {revision,token} → {run:Run}，同 token 重复返回原 run。首次使用检查任务版本、账号版本和连接世代，账号重连后需重新预览。
-- POST /tasks/{id}/simulate {text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}，只读试算
+- POST /tasks/simulate {match,text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}。预览时用未保存的条件试算，复用执行器的匹配函数。试算只校验文本、发送者标识与按钮标签，不访问 Telegram 或写入任务。
+- POST /tasks/{id}/simulate {text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}，只读试算。发送者按保存后的标识比对。签到含点击步骤时，正式模式在创建或修改动作及目标时要求目标为私聊机器人。
 - GET /runs?task_id=&status=&limit=50&before= → {items:[Run],next_cursor?}；GET /runs/{id} → {run:Run,actions:[Action],retractions:[Retraction]}；POST /runs/{id}/cancel → Run
 - POST /demo/events {task_id,text,buttons:[string],message_id?} → {matched,run?:Run}，仅虚拟客户端
 - GET /settings → {mode,timezone,telegram_configured,capabilities:{qr_login,live_execution,ai,bot_management,backup},storage:{engine:'sqlite',schema_version:2}}

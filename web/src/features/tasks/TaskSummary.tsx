@@ -2,13 +2,22 @@ import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
 import { kindLabel, stepLabel } from '../../lib/format'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
-export function TaskSummary({ task, accounts }: { task: TaskDraft; accounts: Account[] }) {
+import { isPacketTask } from './presets'
+export function TaskSummary({
+  task,
+  accounts,
+  targetTitle,
+}: {
+  task: TaskDraft
+  accounts: Account[]
+  targetTitle?: string
+}) {
   const account = accounts.find((item) => item.id === task.account_id)
   return (
     <div className="task-summary">
       <div className="summary-title">
         <h3>{task.name}</h3>
-        <Badge tone="blue">{kindLabel[task.kind]}</Badge>
+        <Badge tone="blue">{isPacketTask(task) ? '群组抢红包' : kindLabel[task.kind]}</Badge>
         <Badge tone={task.enabled ? 'green' : 'neutral'}>{task.enabled ? '启用' : '停用'}</Badge>
       </div>
       <dl className="summary-grid">
@@ -24,7 +33,10 @@ export function TaskSummary({ task, accounts }: { task: TaskDraft; accounts: Acc
             <Icon icon={MessageSquare} size={16} />
             目标对话
           </dt>
-          <dd className="mono">{task.target}</dd>
+          <dd>
+            {targetTitle && <strong>{targetTitle} </strong>}
+            <span className="mono">{task.target}</span>
+          </dd>
         </div>
         <div>
           <dt>
@@ -44,12 +56,17 @@ export function TaskSummary({ task, accounts }: { task: TaskDraft; accounts: Acc
         <div className="summary-rule">
           <h4>消息匹配</h4>
           <p>
-            包含：{task.match.include.join('、') || '不限'} · 排除：
-            {task.match.exclude.join('、') || '无'}
+            {task.match.include.length
+              ? `正文包含「${task.match.include.join('」或「')}」`
+              : '正文不限'}
+            {task.match.exclude.length > 0 &&
+              `，遇到「${task.match.exclude.join('」或「')}」就跳过`}
+            。
           </p>
-          <p>
-            按钮：{task.match.buttons.join('、') || '不限'} · 发送者：{task.match.sender || '不限'}
-          </p>
+          {task.match.buttons.length > 0 && (
+            <p>消息里要有且只有一个按钮与「{task.match.buttons.join('」或「')}」完全相同。</p>
+          )}
+          <p>{task.match.sender ? `只匹配来自 ${task.match.sender} 的消息。` : '不限发送者。'}</p>
         </div>
       )}
       {task.kind === 'reply' ? (
