@@ -40,16 +40,63 @@ def _is_promotion(text, labels):
                for part in (text, *labels))
 
 
-def receipt(text, *, answered=False):
+_VERIFY_REQUEST = re.compile(
+    r'私聊.{0,16}(?:验证|答题)|(?:验证|答题).{0,16}私聊|'
+    r'(?:请|需要?|必须|先|前往).{0,12}(?:完成验证|数字验证|验证后|答题|回答问题)|'
+    r'(?:验证|答题)(?:成功|通过)?后(?:才|可|再)|请先验证'
+)
+_CLAIMED = re.compile(
+    r'(?:恭喜[你您]?(?:抢到|获得|领到|领取)|(?:你|您)?已(?:经)?(?:领取|抢到)|'
+    r'(?:红包)?领取成功|(?:你|您)?成功(?:领取|抢到))了?'
+    r'(?:[,:!]?\+?[0-9]{1,12}(?:\.[0-9]{1,8})?[A-Za-z\u3400-\u9fff]{0,12})?'
+)
+_EXHAUSTED = re.compile(r'(?:这个|该)?(?:红包)?(?:已|已经)被?(?:抢|领|领取)完了?')
+_PREVIOUS = re.compile(r'(?:你|您)?已经?(?:领取|抢|领)过(?:该|这个)?(?:红包)?了?')
+
+
+def verification_requested(text):
+    return bool(_VERIFY_REQUEST.search(re.sub(r'\s+', '', text)))
+
+
+def _notice_body(text):
+    value = unicodedata.normalize('NFKC', text)
+    return _DECORATION.sub('', re.sub(r'\s+', '', value)).rstrip('!。.')
+
+
+def _closed_activity(value):
+    if _EXHAUSTED.fullmatch(value):
+        return '机器人提示红包已抢完，已结束本次操作'
+    if re.fullmatch(r'(?:该|本次)?(?:红包|活动|抽奖)?已经?(?:结束|过期)了?', value):
+        return '机器人提示活动已结束或已过期，已停止后续操作'
+    return None
+
+
+def _claim_callback(text, answered):
+    # Callback text belongs to this exact RPC. Do not apply these shortcuts
+    # to a group's updated counters or a bot's unrelated broadcasts.
+    value = _notice_body(text)
+    if closed := _closed_activity(value):
+        return closed
+    if _PREVIOUS.fullmatch(value):
+        return '机器人提示已领取过，未重复领取'
+    if _CLAIMED.fullmatch(value):
+        stage = '答题后领取' if answered else '直接领取'
+        return f'已收到{stage}回执，到账结果以 Telegram 为准'
+    return None
+
+
+def receipt(text, *, answered=False, callback=False):
     """A bot response is evidence for the operator, never proof of a payout."""
     if answered and _PAID.fullmatch(text.strip()):
         return '机器人已回复「答对了、已领取」，请在 Telegram 核对到账结果'
     if answered and _WRONG.fullmatch(text.strip()):
         raise GatewayRejected('机器人提示答错，已停止，未自动回群重领')
-    if re.search(r'回答错误|答题失败|领取失败|参与失败|验证失败|答案错误', text):
-        raise GatewayRejected('机器人返回失败提示，请在 Telegram 核对')
-    if re.search(r'私聊.{0,12}(?:验证|答题)|(?:验证|答题).{0,12}私聊', text):
+    if verification_requested(text):
         return None
+    if re.search(r'回答错误|答题失败|领取失败|参与失败|验证失败|答案错误|未领取成功', text):
+        raise GatewayRejected('机器人返回失败提示，请在 Telegram 核对')
+    if callback and (outcome := _claim_callback(text, answered)):
+        return outcome
     if (re.search(r'领取成功|已领完|已结束|已过期|参与成功|报名成功|(?:你|您)已(?:领取|抢到|参与)', text)
             or re.fullmatch(r'(?:已领取|已抢|已参与)[!！。]?', text.strip())):
         return '已收到活动结果提示，请到 Telegram 核对领取或报名结果'
@@ -559,6 +606,13 @@ class PacketSession:
             message, private, prompt = update
             message_id = message.id
             text = message_text(message)
+            if (not private and message_id == self.source_id and not prompt
+                    and not _RESUME.fullmatch(text) and numeric_question(text) is None):
+                # Public counters and other recipients' names are not personal
+                # receipts, even after the bot removes the original keyboard.
+                if closed := _closed_activity(_notice_body(text)):
+                    return closed
+                continue
             if receipt_only:
                 # A completed claim must not consume a new quiz in the same chat.
                 if outcome := receipt(text, answered=questions > 0):
@@ -567,10 +621,6 @@ class PacketSession:
             labels = self._answer_labels(message, private)
             media = getattr(message, 'media', None)
             join = self.rule['join_text']
-            if (not private and not prompt and message_id == self.source_id and not labels
-                    and numeric_question(text) is None and any(iter_message_buttons(message))):
-                # Just a refreshed counter on the original entry.
-                continue
             if media and (not private or not labels or join in labels or self.rule['mode'] == 'mini_app'):
                 raise GatewayRejected('图片验证或媒体入口需要本人手动处理')
             if not prompt:

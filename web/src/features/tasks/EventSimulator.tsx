@@ -28,6 +28,7 @@ export function EventSimulator({
   const { result, setResult } = sample
   const [quiz, setQuiz] = useState<DemoQuiz>()
   const [entry, setEntry] = useState('start')
+  const noQuiz = entry === 'callback_direct' || entry === 'callback_silent'
   const [messageId, setMessageId] = useState('')
   const [eventResult, setEventResult] = useState<{ matched: boolean; run?: Run }>()
   const [invalid, setInvalid] = useState('')
@@ -77,7 +78,7 @@ export function EventSimulator({
           body: {
             task_id: task.id,
             ...sample.message,
-            ...(quiz ? { quiz } : {}),
+            ...(quiz && !noQuiz ? { quiz } : {}),
             ...(packet && packet.mode !== 'mini_app' ? { entry } : {}),
             ...(messageId.trim() ? { message_id: Number(messageId) } : {}),
           },
@@ -167,34 +168,43 @@ export function EventSimulator({
                   <Field
                     label="模拟私聊入口"
                     htmlFor="sim-entry"
-                    hint="投递虚拟消息后，在执行详情查看私聊答题步骤。"
+                    hint={
+                      entry === 'callback_silent'
+                        ? `按任务设置等待 ${packet.timeout} 秒，未收到题目时按直接提交结束。`
+                        : '投递虚拟消息后，在执行详情查看实际步骤。'
+                    }
                   >
                     <select
                       value={entry}
                       disabled={mutation.busy}
                       onChange={(event) => {
                         setEntry(event.target.value)
+                        if (noQuiz) setQuiz(undefined)
                         reset()
                       }}
                     >
                       <option value="start">群内链接启动机器人</option>
                       <option value="callback_start">群内点击后返回启动链接</option>
                       <option value="callback_dm">群内点击后机器人主动私聊，答题后领取</option>
+                      <option value="callback_direct">验证关闭，群内点击后直接返回领取结果</option>
+                      <option value="callback_silent">验证关闭，群内点击后无回执</option>
                     </select>
                   </Field>
                 ) : (
                   <p className="field-hint">编辑下方题目后投递，可模拟直接领取后的数字验证。</p>
                 ))}
-              <QuizTrial
-                onChange={
-                  demo
-                    ? (sample) => {
-                        setQuiz(sample)
-                        reset()
-                      }
-                    : undefined
-                }
-              />
+              {!noQuiz && (
+                <QuizTrial
+                  onChange={
+                    demo
+                      ? (sample) => {
+                          setQuiz(sample)
+                          reset()
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </>
           )}
           {eventResult && (

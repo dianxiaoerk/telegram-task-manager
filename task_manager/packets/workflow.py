@@ -8,7 +8,7 @@ from ..execution.actions import ActionStopped
 from ..models import task_activity
 from ..transport import GatewayRejected
 from ..transport.submission import submission_guard
-from .telegram import receipt, require_ordinary_activity
+from .telegram import receipt, require_ordinary_activity, verification_requested
 
 
 class PacketFlows:
@@ -57,6 +57,7 @@ class PacketFlows:
         chat.bind(entry, lambda peer, mid: self.actions.store.reserve_packet_reply(run_id, peer, mid), arm)
         questions = 0
         began = joined = initiated = resumed = claimed = False
+        expects_quiz = False
         deadline = None
         while True:
             guard()
@@ -100,13 +101,15 @@ class PacketFlows:
                     lambda: chat.reply(entry) if reply else chat.callback(entry), guard)
                 text = getattr(result, 'message', '') or ''
                 require_ordinary_activity(text)
+                if outcome := receipt(text, answered=questions > 0, callback=True):
+                    return outcome
+                if verification_requested(text):
+                    expects_quiz = True
                 url = getattr(result, 'url', None)
                 if url:
                     source, entry = entry, chat.linked_entry(url, entry)
                     index += 1
                     continue
-                if outcome := receipt(text, answered=questions > 0):
-                    return outcome
                 if entry.kind == 'direct':
                     return '已提交直接操作，无法核实来源机器人，请到原对话核对'
                 if text:
@@ -127,8 +130,12 @@ class PacketFlows:
                     entry = source = await chat.next_update(
                         self.ai, questions=questions, receipt_only=claimed or resumed)
             except TimeoutError:
-                if questions or joined or (not initiated and rule['mode'] in ('auto', 'direct')):
+                if questions or joined:
                     return '活动动作已提交，未收到明确回执，请到 Telegram 核对结果'
+                if expects_quiz or began:
+                    raise ActionStopped('failed', '机器人要求验证，但等待窗口内未收到可处理的题目，请到 Telegram 核对')
+                if not initiated and rule['mode'] in ('auto', 'quiz', 'direct'):
+                    return '已点击群内入口，等待窗口内未收到私聊验证题或明确回执，按直接提交结束，结果以 Telegram 为准'
                 raise
             if isinstance(entry, str):
                 return entry

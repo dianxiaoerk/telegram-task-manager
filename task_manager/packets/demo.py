@@ -76,6 +76,10 @@ class DemoPacketSession(PacketSession):
         if not entry.private:
             self.listen()
         await self._record('click', self.bot_id if entry.private else self.target, entry.label, entry.message_id)
+        if not entry.private and self.route == 'callback_direct':
+            return entry.message_id, SimpleNamespace(message='领取成功')
+        if not entry.private and self.route == 'callback_silent':
+            return entry.message_id, SimpleNamespace(message=None)
         if not entry.private and self.route == 'callback_start':
             return entry.message_id, SimpleNamespace(url='t.me/demo_activity_bot?start=demo')
         if not entry.private and self.route == 'callback_dm':

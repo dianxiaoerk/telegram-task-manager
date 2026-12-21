@@ -178,7 +178,7 @@ async def demo_event(request):
     exact(data, {'task_id', 'text', 'buttons', 'sender', 'message_id', 'quiz', 'entry'})
     fixture = {}
     if 'entry' in data:
-        if data['entry'] not in ('start', 'callback_start', 'callback_dm'):
+        if data['entry'] not in ('start', 'callback_start', 'callback_dm', 'callback_direct', 'callback_silent'):
             raise DomainError('invalid_entry', '模拟私聊入口无效', 422)
         fixture['demo_entry'] = data['entry']
     if 'quiz' in data:

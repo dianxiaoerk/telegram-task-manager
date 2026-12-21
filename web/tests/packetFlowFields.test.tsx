@@ -305,3 +305,9 @@ it('指定私聊与群发帖人分开保存，答题完成后可配置私聊收�
   await user.click(screen.getByLabelText('仅在指定机器人私聊答题'))
   expect(toDraft(form()).steps[0]).not.toHaveProperty('packet.private_only')
 })
+
+it('自动识别说明开关验证共用同一任务，并区分静默提交和到账回执', () => {
+  mount({ ...defaults, bot: '@dm_bot', mode: 'auto', private_only: true })
+  expect(screen.getByText(/开启验证.*私聊答题.*关闭验证.*直接领取.*无需改配置/)).toBeVisible()
+  expect(screen.getByText(/等待窗口.*未收到.*已提交.*到账/)).toBeVisible()
+})

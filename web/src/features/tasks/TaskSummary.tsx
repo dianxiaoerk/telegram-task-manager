@@ -100,6 +100,13 @@ export function TaskSummary({
             {packet.private_only ? `仅在 ${packet.bot} 私聊答题` : `跟进机器人 ${packet.bot}`}
             ，最多等待 {packet.timeout} 秒。
           </p>
+          {packet.mode === 'auto' && (
+            <p>
+              群主开启验证时自动跟进私聊答题，关闭验证时直接
+              {activity === 'giveaway' ? '参与' : '领取'}
+              ，无需改配置。收到明确结果即结束。群内点击后若无验证要求、题目或回执，等待窗口结束后仅记为已提交。
+            </p>
+          )}
           <p>遇到匹配的启动链接时，向该机器人发送带活动参数的 /start 指令。</p>
           {packet.mode !== 'mini_app' && (
             <p>
