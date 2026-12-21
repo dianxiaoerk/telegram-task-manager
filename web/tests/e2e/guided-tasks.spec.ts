@@ -374,3 +374,44 @@ test('动态活动按钮、随机延迟和无按钮数字验证贯通预览及�
   await expect(actions.nth(2)).toContainText('私聊回复数字')
   await expect(actions.nth(2)).toContainText('已提交')
 })
+
+test('指定机器人主动私聊，开始验证、装饰数字选项与答题后领取逐步留痕', async ({ page }) => {
+  const { start, button, dialog, tasks } = await workspace(page)
+  await start('群组抢红包')
+  await expect(dialog.getByText(/指定机器人私聊.*机器人答题.*自动识别/)).toBeVisible()
+  await dialog.getByRole('radio', { name: '机器人答题' }).check()
+  await expect(dialog.getByLabel('仅在指定机器人私聊答题')).toBeChecked()
+  await dialog.getByLabel('领取机器人 *').fill('@demo_quiz_bot')
+  await dialog.getByLabel('指定发送者（可选）').fill('@group_poster')
+  await dialog.getByLabel('答题后按钮文字 *').fill('收下奖励')
+  await button('预览任务摘要').click()
+  await expect(dialog.locator('.task-summary')).toContainText('仅在 @demo_quiz_bot 私聊答题')
+  await dialog.getByText('保存后启用', { exact: true }).click()
+  await button('保存并启用').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await tasks())[0]).toMatchObject({
+    match: { sender: '@group_poster' },
+    steps: [
+      {
+        packet: { mode: 'quiz', bot: '@demo_quiz_bot', private_only: true, join_text: '收下奖励' },
+      },
+    ],
+  })
+  await page.getByRole('button', { name: '匹配试算' }).click()
+  await button('按规则填入示例').click()
+  await dialog.getByLabel('模拟私聊入口').selectOption('callback_dm')
+  await dialog.getByText('试算机器人题目').click()
+  await dialog.getByLabel('算术题正文').fill('🔢 请点击对应的数字「12」完成验证！')
+  await dialog.getByLabel('选项按钮（每行一个）').fill('15\n✅ 12\n18')
+  await button('试算答案').click()
+  await expect(dialog.getByText('会选择「✅ 12」')).toBeVisible()
+  await button('投递虚拟消息').click()
+  await button('查看本次执行').click()
+  const actions = page.locator('.action-timeline li')
+  await expect(actions).toHaveCount(4)
+  await expect(actions.nth(0)).toContainText('群消息')
+  await expect(actions.nth(1)).toContainText('私聊点击开始答题')
+  await expect(actions.nth(2)).toContainText('私聊点击唯一匹配选项')
+  await expect(actions.nth(3)).toContainText('答题后的领取')
+  await expect(actions.nth(3)).toContainText('已提交')
+})

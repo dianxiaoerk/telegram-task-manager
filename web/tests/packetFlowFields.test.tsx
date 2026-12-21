@@ -63,7 +63,12 @@ describe('领取方式', () => {
       ['自动识别', 'auto'],
     ]) {
       await user.click(option(name))
-      expect(form().steps).toStrictEqual([{ ...original.steps[0], packet: { ...defaults, mode } }])
+      expect(form().steps).toStrictEqual([
+        {
+          ...original.steps[0],
+          packet: { ...defaults, mode, ...(mode !== 'mini_app' ? { private_only: true } : {}) },
+        },
+      ])
       expect(screen.getByLabelText(/领取机器人/)).toBeRequired()
       expect(validateForm(form()).packet_bot).toBeTruthy()
       await user.type(screen.getByLabelText(/领取机器人/), '@reward_bot')
@@ -93,6 +98,7 @@ describe('领取方式', () => {
     expect(form().steps[0].packet).toStrictEqual({
       ...defaults,
       mode: 'quiz',
+      private_only: true,
       bot: '123456',
       questions: 3,
       timeout: 300,
@@ -117,7 +123,12 @@ describe('领取方式', () => {
     await user.clear(join)
     await user.type(join, '立即参与')
     await user.click(option('自动识别'))
-    expect(form().steps[0].packet).toEqual({ ...saved, mode: 'auto', join_text: '立即参与' })
+    expect(form().steps[0].packet).toEqual({
+      ...saved,
+      mode: 'auto',
+      private_only: true,
+      join_text: '立即参与',
+    })
     expect(screen.getByText(/直接领取.*回调按钮/)).toBeVisible()
     expect(screen.getByText(/普通算术题/)).toBeVisible()
     expect(screen.getByText(/待确认/)).toBeVisible()
@@ -128,6 +139,7 @@ describe('领取方式', () => {
     expect(form().steps[0].packet).toEqual({
       ...defaults,
       mode: 'quiz',
+      private_only: true,
       bot: '123456',
       questions: 2,
     })
@@ -155,6 +167,7 @@ describe('领取方式', () => {
     expect(form().steps[0].packet).toEqual({
       ...defaults,
       mode: 'quiz',
+      private_only: true,
       bot: saved.bot,
       timeout: 5,
     })
@@ -210,7 +223,7 @@ describe('任务的 AI 答题授权', () => {
     await user.click(option('自动识别'))
     expect(option('AI 文字和图片题')).toBeChecked()
     await user.click(option('本地算术'))
-    expect(form().steps[0].packet).toStrictEqual({ ...defaults, mode: 'auto' })
+    expect(form().steps[0].packet).toStrictEqual({ ...defaults, mode: 'auto', private_only: true })
     expect(toDraft(form()).steps[0]).not.toHaveProperty('packet.ai')
   })
 
@@ -269,4 +282,26 @@ describe('任务的 AI 答题授权', () => {
     await user.click(option('本地算术'))
     expect(form().steps[0].packet).not.toHaveProperty('ai')
   })
+})
+
+it('指定私聊与群发帖人分开保存，答题完成后可配置私聊收尾按钮', async () => {
+  const user = userEvent.setup()
+  const form = mount(undefined, {}, undefined, 'giveaway')
+  expect(screen.getByText(/指定机器人私聊.*机器人答题.*自动识别/)).toBeVisible()
+  await user.click(option('机器人答题'))
+  expect(screen.getByLabelText('仅在指定机器人私聊答题')).toBeChecked()
+  await user.type(screen.getByLabelText('抽奖机器人 *'), '@dm_bot')
+  const finish = screen.getByLabelText('答题后按钮文字 *')
+  await user.clear(finish)
+  await user.type(finish, '收下奖励')
+  expect(toDraft(form())).toMatchObject({
+    match: { sender: '@sender' },
+    steps: [
+      { packet: { mode: 'quiz', bot: '@dm_bot', private_only: true, join_text: '收下奖励' } },
+    ],
+  })
+  await user.click(option('自动识别'))
+  expect(screen.getByLabelText('仅在指定机器人私聊答题')).toBeChecked()
+  await user.click(screen.getByLabelText('仅在指定机器人私聊答题'))
+  expect(toDraft(form()).steps[0]).not.toHaveProperty('packet.private_only')
 })

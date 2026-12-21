@@ -150,7 +150,7 @@ def matching_buttons(buttons, rule):
 
 def packet_rule(value, field='packet'):
     """Only a monitor's bound button can initiate a conversation with a bot."""
-    rule = _object(value, field, {'mode', 'bot', 'timeout', 'join_text', 'questions', 'ai'})
+    rule = _object(value, field, {'mode', 'bot', 'timeout', 'join_text', 'questions', 'ai', 'private_only'})
     mode = rule.get('mode')
     if mode not in ('quiz', 'mini_app', 'auto'):
         _invalid(f'{field}.mode', '请选择机器人答题、小程序抽奖或自动识别')
@@ -165,6 +165,11 @@ def packet_rule(value, field='packet'):
         _invalid(f'{field}.questions', '每轮最多处理 3 道题')
     join_text = _string(rule.get('join_text', '参与抽奖'), f'{field}.join_text', strip=True, maximum=120)
     clean = dict(mode=mode, bot=bot, timeout=timeout, join_text=join_text, questions=questions)
+    private_only = rule.get('private_only', False)
+    if type(private_only) is not bool or (private_only and mode == 'mini_app'):
+        _invalid(f'{field}.private_only', '仅机器人答题和自动识别可限制为私聊答题')
+    if private_only:
+        clean['private_only'] = True
     ai = rule.get('ai', 'off')
     if ai not in ('off', 'text', 'vision') or (ai != 'off' and mode == 'mini_app'):
         _invalid(f'{field}.ai', '只有机器人答题和自动识别支持 AI 选择题')

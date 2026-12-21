@@ -95,7 +95,11 @@ class PacketClient(VirtualClient):
         if isinstance(request, functions.messages.GetBotCallbackAnswerRequest):
             if self.on_click:
                 await self.on_click(request)
-            return types.messages.BotCallbackAnswer(cache_time=0, url=self.callback_url if request.msg_id == 81 else None)
+            # Default single-question fixtures finish with a receipt. Multi-step
+            # fixtures supply their own updates and can keep the DM window open.
+            return types.messages.BotCallbackAnswer(
+                cache_time=0, url=self.callback_url if request.msg_id == 81 else None,
+                message='领取成功' if not self.on_click and request.msg_id != 81 else None)
         if isinstance(request, (functions.messages.RequestWebViewRequest, functions.messages.RequestSimpleWebViewRequest)):
             return SimpleNamespace(url=self.launch)
         raise AssertionError('Unexpected Telegram request')
@@ -224,6 +228,8 @@ class PacketFlowTests(unittest.IsolatedAsyncioTestCase):
             if request.msg_id == 502:
                 await self.client.deliver(quiz(), edited=True)
                 await self.client.deliver(quiz(503, '30-3=?', b'second'))
+            elif request.msg_id == 503:
+                await self.client.deliver(message(504, text='领取成功', reply=503))
         self.client.on_click = response
         await self.trigger(questions=2)
         await self.settled('submitted')

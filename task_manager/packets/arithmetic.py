@@ -13,7 +13,7 @@ _FORMS = {
     **str.maketrans('請計問題紅領選擇確於幾數術結對並從項動', '请计问题红领选择确于几数术结对并从项动'),
 }
 _NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)')
-_MARKER = re.compile(r'(?:\([A-Za-z]\)|[A-Za-z][.):、]|[①-⑳])[ \t]*')
+_MARKER = re.compile(r'(?:[✅✔☑]\ufe0f?|\([A-Za-z]\)|[A-Za-z][.):、]|[①-⑳])[ \t]*')
 _PRECEDENCE = ({'+': operator.add, '-': operator.sub}, {'*': operator.mul, '/': operator.truediv})
 
 # Only these prompts may surround the expression, including on other lines.
@@ -24,7 +24,12 @@ _TITLE = (r'(?:红包|抽奖)?(?:数字验证|算术验证|数学验证|验证�
           r'(?:红包)?(?:数学题|计算题|算术题|题目|问题|答题|问答)')
 _SELECT = r'请?(?:从下方)?(?:选择|点击)正确的?(?:答案|选项|数字)'
 _REPLY = r'请?(?:直接)?(?:回复|输入|发送)(?:正确的?)?(?:数字|答案|结果|计算结果|数字答案)?'
-_PICK = re.compile(r'(?:数字验证[:：]?)?请?(?:点击|选择)(?:下方)?(?:数字|按钮)[:：]?([0-9]{1,3})[!。]?')
+_PICK = re.compile(
+    r'(?:[🧧🎁🔢👉✅]\ufe0f?)?(?:(?:【数字验证】|数字验证)[:,!]?)?'
+    r'请?(?:在下方|从下方)?(?:点击|选择)(?:下方)?(?:对应的?)?(?:数字|按钮):?'
+    r'(?:「(?P<quote>[0-9]{1,3})」|【(?P<bracket>[0-9]{1,3})】|(?P<plain>[0-9]{1,3}))'
+    r'(?:按钮)?(?:,?(?:即可)?(?:完成验证|领取红包|参与抽奖))?[!。]?(?:[👇✅]\ufe0f?)?'
+)
 _PREFIX = re.compile(
     r'(?:[🧧🎁🧮🔢✏❓]\ufe0f?)?'
     rf'(?:(?:【(?:{_TITLE})】|{_TITLE})[:!,。]?)?'
@@ -123,8 +128,11 @@ def numeric_question(text: str) -> Fraction | None:
     if not isinstance(text, str) or not 1 <= len(text) <= 256:
         return None
     try:
-        pick = _PICK.fullmatch(re.sub(r'[ \t\r\n]+', '', _normalize(text)))
-        return _number(pick[1]) if pick else _calculate(_expression(text))
+        normalized = _normalize(text)
+        if re.search(r'[0-9][ \t\r\n]+[0-9]', normalized):
+            return None
+        pick = _PICK.fullmatch(re.sub(r'[ \t\r\n]+', '', normalized))
+        return _number(pick[pick.lastgroup]) if pick else _calculate(_expression(text))
     except (ValueError, ZeroDivisionError):
         return None
 

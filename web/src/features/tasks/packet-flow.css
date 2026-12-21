@@ -82,7 +82,8 @@
   gap: 12px;
 }
 
-.packet-flow-settings.packet-flow-auto {
+.packet-flow-settings.packet-flow-auto,
+.packet-flow-settings.packet-flow-quiz {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
 }
 
@@ -108,11 +109,13 @@
 
 @container (max-width: 590px) {
   .packet-flow-options,
-  .packet-flow-settings.packet-flow-auto {
+  .packet-flow-settings.packet-flow-auto,
+  .packet-flow-settings.packet-flow-quiz {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .packet-flow-auto .field:last-child {
+  .packet-flow-auto .field:last-child,
+  .packet-flow-quiz .field:last-child {
     grid-column: 1 / -1;
   }
 }
@@ -142,7 +145,8 @@
   .packet-flow-options,
   .packet-flow-ai .packet-flow-options,
   .packet-flow-settings,
-  .packet-flow-settings.packet-flow-auto {
+  .packet-flow-settings.packet-flow-auto,
+  .packet-flow-settings.packet-flow-quiz {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -205,6 +205,7 @@ class PacketBoundaryTests(unittest.IsolatedAsyncioTestCase):
             if len(self.client.requests) == 1:
                 await self.client.deliver(quiz(text='6 × 4 + 3 = ?'), edited=True)
                 await self.client.deliver(message(503, text='答题成功', reply=501))
+                await self.client.deliver(message(504, text='领取成功', reply=501))
 
         self.client.on_click = reword
         await self.trigger(questions=2)

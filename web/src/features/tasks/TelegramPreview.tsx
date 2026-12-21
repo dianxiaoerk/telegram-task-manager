@@ -190,14 +190,14 @@ export function TelegramPreview({
               )}
 
               {activity && !packet && (
-                <div className="tg-system-pill">来源机器人 · 数字题自动处理 1 题</div>
+                <div className="tg-system-pill">仅来源机器人 · 需指定私聊请切换答题模式</div>
               )}
               {packet && (
                 <div className="tg-bot-flow-box">
                   <div className="tg-bot-flow-head">
                     <Icon icon={packet.mode === 'mini_app' ? Ticket : Bot} size={14} />
                     <strong>{packetFlowName(packet.mode, activity)}</strong>
-                    <span>跟进 {packet.bot.trim() || '待填机器人'}</span>
+                    <span>{packet.private_only ? '仅私聊' : '跟进'} {packet.bot.trim() || '待填机器人'}</span>
                   </div>
                   <div className="tg-bot-flow-tags">
                     <span>等待上限 {packet.timeout || 30}s</span>
@@ -212,9 +212,7 @@ export function TelegramPreview({
                         · 最多 {packet.questions} 题
                       </span>
                     )}
-                    {packet.mode !== 'quiz' && (
-                      <span>私聊按钮「{packet.join_text.trim() || primaryButton}」</span>
-                    )}
+                    <span>私聊按钮「{packet.join_text.trim() || primaryButton}」</span>
                   </div>
                 </div>
               )}

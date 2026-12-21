@@ -81,7 +81,7 @@ export function PacketFields({ activity, ...fields }: EditorFields & { activity?
           label="指定发送者（可选）"
           htmlFor="task-sender"
           error={errors.sender}
-          hint="可填写发布活动的机器人，留空表示群内所有发送者。"
+          hint="仅筛选群内发帖者。私聊答题机器人请在上方领取或参与方式中指定。"
         >
           <input
             placeholder="@bot 或数字 ID"

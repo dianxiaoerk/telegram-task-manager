@@ -27,6 +27,7 @@ export function EventSimulator({
   const sample = useMessageSample()
   const { result, setResult } = sample
   const [quiz, setQuiz] = useState<DemoQuiz>()
+  const [entry, setEntry] = useState('start')
   const [messageId, setMessageId] = useState('')
   const [eventResult, setEventResult] = useState<{ matched: boolean; run?: Run }>()
   const [invalid, setInvalid] = useState('')
@@ -77,6 +78,7 @@ export function EventSimulator({
             task_id: task.id,
             ...sample.message,
             ...(quiz ? { quiz } : {}),
+            ...(packet && packet.mode !== 'mini_app' ? { entry } : {}),
             ...(messageId.trim() ? { message_id: Number(messageId) } : {}),
           },
           signal,
@@ -160,13 +162,29 @@ export function EventSimulator({
           {result && <SampleResult result={result} />}
           {isPacketTask(task) && packet?.mode !== 'mini_app' && (
             <>
-              {demo && (
-                <p className="field-hint">
-                  {packet
-                    ? '投递时模拟启动机器人并回答下方题目。'
-                    : '编辑下方题目后投递，可模拟直接领取后的数字验证。'}
-                </p>
-              )}
+              {demo &&
+                (packet ? (
+                  <Field
+                    label="模拟私聊入口"
+                    htmlFor="sim-entry"
+                    hint="投递虚拟消息后，在执行详情查看私聊答题步骤。"
+                  >
+                    <select
+                      value={entry}
+                      disabled={mutation.busy}
+                      onChange={(event) => {
+                        setEntry(event.target.value)
+                        reset()
+                      }}
+                    >
+                      <option value="start">群内链接启动机器人</option>
+                      <option value="callback_start">群内点击后返回启动链接</option>
+                      <option value="callback_dm">群内点击后机器人主动私聊，答题后领取</option>
+                    </select>
+                  </Field>
+                ) : (
+                  <p className="field-hint">编辑下方题目后投递，可模拟直接领取后的数字验证。</p>
+                ))}
               <QuizTrial
                 onChange={
                   demo

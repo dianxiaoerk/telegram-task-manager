@@ -175,8 +175,12 @@ async def demo_event(request):
     if rt.settings.mode != 'demo':
         raise DomainError('demo_unavailable', '正式环境不可发送模拟事件', 404)
     data = await body(request)
-    exact(data, {'task_id', 'text', 'buttons', 'sender', 'message_id', 'quiz'})
+    exact(data, {'task_id', 'text', 'buttons', 'sender', 'message_id', 'quiz', 'entry'})
     fixture = {}
+    if 'entry' in data:
+        if data['entry'] not in ('start', 'callback_start', 'callback_dm'):
+            raise DomainError('invalid_entry', '模拟私聊入口无效', 422)
+        fixture['demo_entry'] = data['entry']
     if 'quiz' in data:
         quiz = data['quiz']
         if not isinstance(quiz, dict):

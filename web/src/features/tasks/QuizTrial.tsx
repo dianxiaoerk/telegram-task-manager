@@ -25,7 +25,7 @@ export function QuizTrial({ onChange }: { onChange?: (value: DemoQuiz) => void }
         <Icon icon={ChevronDown} size={16} />
       </summary>
       <div>
-        <p>可以改成机器人实际发出的普通算术题。选项留空可试算私聊数字回复。</p>
+        <p>可填写私聊中的普通算式或「请点击数字 12」等提示。选项留空可试算数字回复。逐位键盘和验证码需本人处理。</p>
         <fieldset disabled={trial.busy}>
           <Field label="算术题正文" htmlFor="quiz-text">
             <textarea

@@ -56,7 +56,7 @@ class PacketFlows:
 
         chat.bind(entry, lambda peer, mid: self.actions.store.reserve_packet_reply(run_id, peer, mid), arm)
         questions = 0
-        joined = initiated = resumed = False
+        began = joined = initiated = resumed = claimed = False
         deadline = None
         while True:
             guard()
@@ -64,7 +64,7 @@ class PacketFlows:
                 self.apps.offer(pending, chat, entry, source)
                 return None
             if entry.kind == 'start':
-                if initiated or entry.private:
+                if initiated or entry.private or resumed or claimed:
                     raise GatewayRejected('遇到重复或跨会话的启动链接，请在 Telegram 核对')
                 initiated = True
                 await self.actions.packet_action(
@@ -78,6 +78,14 @@ class PacketFlows:
                     scope = '私聊' if entry.private else '群内'
                     action = '回复数字' if reply else '点击唯一匹配选项'
                     description = f'已在{scope}{action}（第 {questions} 题，{method}）'
+                elif entry.kind == 'begin':
+                    if began or questions:
+                        raise GatewayRejected('已开始答题，未重复点击私聊入口')
+                    began = True
+                    description = '已在指定机器人私聊点击开始答题'
+                elif entry.kind == 'finish':
+                    claimed = True
+                    description = '已在指定机器人私聊点击答题后的领取或参与按钮'
                 elif entry.private:
                     if joined:
                         raise GatewayRejected('已点击参与按钮，请在 Telegram 核对结果')
@@ -104,17 +112,20 @@ class PacketFlows:
                 if text:
                     chat.popup(text, entry)
             index += 1
-            self.actions.store.run_progress(run_id, '动作已提交，正在等待关联的群内更新或机器人私聊')
+            scope = '指定机器人私聊' if chat.private_only else '关联的群内更新或机器人私聊'
+            self.actions.store.run_progress(run_id, f'动作已提交，正在等待{scope}')
             if deadline is None:
                 deadline = asyncio.get_running_loop().time() + rule['timeout']
-            can_answer = questions < rule['questions']
-            # A completed quiz can still have a receipt or explicit instruction
-            # queued before its final RPC returned. Do not wait the full window.
-            finishing = not can_answer and rule['mode'] in ('quiz', 'direct')
-            until = min(deadline, asyncio.get_running_loop().time() + .35) if finishing else deadline
+            # Keep the configured DM window open after the last answer. A bot
+            # may edit the same message again to present its claim button.
+            until = deadline
+            group_quiz = rule['mode'] == 'quiz' and not entry.private and entry.is_answer
+            if questions >= rule['questions'] and (rule['mode'] == 'direct' or group_quiz):
+                until = min(deadline, asyncio.get_running_loop().time() + .35)
             try:
                 async with asyncio.timeout_at(until):
-                    entry = source = await chat.next_update(self.ai, can_answer=can_answer)
+                    entry = source = await chat.next_update(
+                        self.ai, questions=questions, receipt_only=claimed or resumed)
             except TimeoutError:
                 if questions or joined or (not initiated and rule['mode'] in ('auto', 'direct')):
                     return '活动动作已提交，未收到明确回执，请到 Telegram 核对结果'
@@ -122,7 +133,7 @@ class PacketFlows:
             if isinstance(entry, str):
                 return entry
             if entry.kind == 'resume':
-                if resumed or not questions or chat.original.kind != 'callback':
+                if resumed or claimed or not questions or chat.original.kind != 'callback':
                     raise GatewayRejected('无法安全回点原入口，请在 Telegram 核对')
                 resumed = True
                 entry = source = chat.original

@@ -23,6 +23,7 @@ export interface Account {
 }
 export interface PacketRule {
   mode: 'quiz' | 'mini_app' | 'auto'
+  private_only?: boolean
   ai?: 'off' | 'text' | 'vision'
   bot: string
   timeout: number

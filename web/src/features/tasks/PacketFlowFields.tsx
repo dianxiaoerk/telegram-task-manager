@@ -30,7 +30,7 @@ const answerChoices = [
   { value: 'vision', title: 'AI 文字和图片题', icon: Image },
 ] as const
 const answerPaths = {
-  off: '群内或私聊的普通算术题会在本地计算，点击唯一答案或按题意回复数字。',
+  off: '普通算术题会在本地计算，点击唯一答案或按题意回复数字。',
   text: '尝试回答机器人私聊中的普通文字题。算术优先在本地计算。',
   vision: '尝试回答机器人私聊中的普通文字题和图片题。算术优先在本地计算。',
 }
@@ -58,7 +58,9 @@ export function PacketFlowFields({
 
   function setPacket(next: PacketRule) {
     const { ai, ...rule } = next
-    const packet = rule.mode !== 'mini_app' && (ai === 'text' || ai === 'vision') ? next : rule
+    if (rule.mode === 'mini_app' || !rule.private_only) delete rule.private_only
+    const packet =
+      rule.mode !== 'mini_app' && (ai === 'text' || ai === 'vision') ? { ...rule, ai } : rule
     update('steps', [{ ...step, packet }])
   }
 
@@ -70,8 +72,11 @@ export function PacketFlowFields({
       return
     }
     const next = { ...defaults, join_text: defaultButton, ...packet, mode }
-    if (packet?.mode === 'mini_app') delete next.ai
-    // Hidden fields are still validated. Keep usable values when switching back.
+    if (!packet || packet.mode === 'mini_app') {
+      if (mode !== 'mini_app') next.private_only = true
+      delete next.ai
+    }
+    // Recover usable default values when switching modes.
     if (mode === 'quiz' && (!next.join_text.trim() || [...next.join_text.trim()].length > 120))
       next.join_text = defaultButton
     if (mode === 'mini_app' && !questionCounts.includes(next.questions))
@@ -102,18 +107,21 @@ export function PacketFlowFields({
       <div className="rules-explainer packet-flow-path" aria-live="polite">
         {mode === 'direct' && (
           <p>
-            点击唯一回调按钮。可跟进来源机器人的启动链接及群内或私聊数字题，最多等待 15 秒，处理 1
-            题。验证码和人机验证需手动处理。
+            直接模式只跟进群内回调按钮或启动链接的来源机器人。需要去指定机器人私聊答题时，请选「机器人答题」或「自动识别」，并填写出题机器人的用户名。
           </p>
+        )}
+        {mode === 'direct' && (
+          <p>直接模式最多等待 15 秒，处理 1 道数字题。验证码和人机验证需手动处理。</p>
         )}
         {mode === 'auto' && (
           <p>能直接{giveaway ? '参与' : '领取'}时，点击唯一回调按钮，并跟进关联的数字题。</p>
         )}
         {quiz && (
           <p>
+            从群内入口启动或等待指定机器人主动私聊。可点击「开始验证」或「点击答题」，答对后按提示领取。
             {!aiUnavailable && answerPaths[ai]}
             验证码、人机验证{ai !== 'vision' || aiUnavailable ? '、图片题' : ''}
-            和有歧义的题目需手动处理。
+            、逐位键盘和有歧义的题目需手动处理。
           </p>
         )}
         {miniApp && <p>小程序入口会在工作台显示为待确认。打开后，以活动页面的回执为准。</p>}
@@ -124,7 +132,11 @@ export function PacketFlowFields({
             label={giveaway ? '抽奖机器人 *' : '领取机器人 *'}
             htmlFor="task-packet_bot"
             error={errors.packet_bot}
-            hint="可与群消息发送者不同。保存时核验机器人并固定 ID。"
+            hint={
+              quiz
+                ? '填写实际发来私聊题目的 @用户名或数字 ID，可与群内发帖者不同。保存时核验并固定机器人 ID。'
+                : '可与群消息发送者不同。保存时核验机器人并固定 ID。'
+            }
           >
             <input
               required
@@ -135,11 +147,21 @@ export function PacketFlowFields({
               onChange={(event) => setPacket({ ...packet, bot: event.target.value })}
             />
           </Field>
+          {quiz && (
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={!!packet.private_only}
+                onChange={(event) => setPacket({ ...packet, private_only: event.target.checked })}
+              />
+              <span>仅在指定机器人私聊答题</span>
+            </label>
+          )}
           <div className={`packet-flow-settings packet-flow-${mode}`}>
             <Field
               label="等待回复（秒）"
               htmlFor="task-packet_timeout"
-              hint="5–300 秒，限整数。"
+              hint="5–300 秒，包含答题后等待领取按钮的时间。"
               error={errors.packet_timeout}
             >
               <input
@@ -178,21 +200,29 @@ export function PacketFlowFields({
                 </select>
               </Field>
             )}
-            {miniApp && (
-              <Field
-                label={category === 'red_packet' ? '私聊领取按钮文字 *' : '私聊抽奖按钮文字 *'}
-                htmlFor="task-packet_join_text"
-                hint="照抄机器人私聊中的按钮文字，含表情和标点。"
-                error={errors.packet_join_text}
-              >
-                <input
-                  required
-                  placeholder={defaultButton}
-                  value={packet.join_text}
-                  onChange={(event) => setPacket({ ...packet, join_text: event.target.value })}
-                />
-              </Field>
-            )}
+            <Field
+              label={
+                mode === 'quiz'
+                  ? '答题后按钮文字 *'
+                  : category === 'red_packet'
+                    ? '私聊领取按钮文字 *'
+                    : '私聊抽奖按钮文字 *'
+              }
+              htmlFor="task-packet_join_text"
+              hint={
+                quiz
+                  ? '填写私聊中的领取或参与按钮原文。答题后也会识别唯一的「立即领取」等常用按钮。'
+                  : '照抄机器人私聊中的按钮文字，含表情和标点。'
+              }
+              error={errors.packet_join_text}
+            >
+              <input
+                required
+                placeholder={defaultButton}
+                value={packet.join_text}
+                onChange={(event) => setPacket({ ...packet, join_text: event.target.value })}
+              />
+            </Field>
           </div>
           {quiz && (
             <fieldset

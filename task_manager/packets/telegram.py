@@ -14,13 +14,23 @@ from .arithmetic import choose_arithmetic_option, numeric_question, numeric_repl
 from .links import parse_telegram_link
 
 
-_RESUME = re.compile(r'(?:回答正确|答题成功|验证通过)[，,！! ]*请(?:重新|再次)点击(?:领取红包|领取|参与抽奖)[。！!]?')
+_RESUME = re.compile(
+    r'(?:✅\ufe0f?\s*)?(?:回答正确|答题成功|验证通过|验证成功)[，,！!\s]*请'
+    r'(?:返回(?:原)?群(?:里|内|组|聊)?\s*)?(?:重新点击|再次点击|再点(?:击)?一次)'
+    r'(?:领取红包|领取|参与抽奖)(?:按钮)?[。！!]?'
+)
+_BEGIN = {'开始验证', '开始答题', '点击答题', '开始数字验证'}
+_FINISH = {'立即领取', '领取红包', '参与抽奖', '立即参与'}
+_DECORATION = re.compile(r'^(?:[🧧🎁✅👉🔢🎉]\ufe0f?\s*)?')
+_ACCEPTED = re.compile(r'(?:✅\ufe0f?\s*)?(?:回答正确|答题成功|验证成功|验证通过)[!！。]?')
 
 
 def receipt(text):
     """A bot response is evidence for the operator, never proof of a payout."""
     if re.search(r'回答错误|答题失败|领取失败|参与失败|验证失败|答案错误', text):
         raise GatewayRejected('机器人返回失败提示，请在 Telegram 核对')
+    if re.search(r'私聊.{0,12}(?:验证|答题)|(?:验证|答题).{0,12}私聊', text):
+        return None
     if (re.search(r'领取成功|已领完|已结束|已过期|参与成功|报名成功|(?:你|您)已(?:领取|抢到|参与)', text)
             or re.fullmatch(r'(?:已领取|已抢|已参与)[!！。]?', text.strip())):
         return '已收到活动结果提示，请到 Telegram 核对领取或报名结果'
@@ -31,7 +41,8 @@ def require_ordinary_activity(text):
     text = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', unicodedata.normalize('NFKC', text))
     if re.search(r'验证码|驗證碼|人机|人機|真人验证|真人驗證|反机器人|反機器人|安全验证|安全驗證|'
                  r'captcha|anti[\s-]?bot|verify.{0,12}human|prove.{0,12}human|'
-                 r'证明.{0,10}机器人|不是机器人|不是機器人|滑块|拼图验证|防刷|身份验证|两步验证|'
+                 r'证明.{0,10}(?:机器人|真人|人类)|不是机器人|不是機器人|滑块|拼图验证|防刷|身份验证|两步验证|'
+                 r'真人检测|真人认证|反自动化|反作弊|防机器人|反爬|短信码|动态口令|安全码|'
                  r'密码|密碼|口令验证|登录|登入|登錄|授權登錄|one.?time.?password|two.?factor|login|password|otp',
                  text, re.I):
         raise GatewayRejected('身份或人机验证需要本人在 Telegram 中完成')
@@ -88,7 +99,9 @@ class PacketSession:
         self.anchor = 0
         self.sent_id = None
         self.last_id = None
-        self.last_question = None
+        self.last_private = None
+        self.private_only = rule.get('private_only', False)
+        self.resume_instruction = None
         self.reply_targets = set()
         self.original = None
         self.claim = None
@@ -134,7 +147,7 @@ class PacketSession:
                 and str(getattr(message, 'sender_id', None)) == self.bot_id)
 
     def receive_group(self, message, edited):
-        if not self._owns_group_update(message):
+        if self.private_only or not self._owns_group_update(message):
             return
         if message.id == self.source_id:
             if not edited:
@@ -219,6 +232,10 @@ class PacketSession:
             del self.connection.packet_inboxes[self.bot_id]
 
     def _verified_link(self, url):
+        # Some Telegram keyboards omit the scheme. Accept that spelling
+        # only for a strict t.me start link, still verified against the saved bot.
+        if isinstance(url, str) and re.fullmatch(r'(?i:t\.me)/[a-zA-Z0-9_]+\?start=[a-zA-Z0-9_-]{1,64}', url):
+            url = 'https://' + url
         link = parse_telegram_link(url)
         if not link:
             raise GatewayRejected('无法识别的链接，请从原消息手动处理')
@@ -275,12 +292,17 @@ class PacketSession:
         if len(labels) != 1:
             raise GatewayRejected('找不到唯一的活动入口')
         entry = self.button_entry(message, labels[0])
-        if entry.kind == 'callback' and not self.from_bot(message):
-            # A normal callback is still permitted in auto mode. Only the actual
-            # button owner can link an unsolicited private message to this click.
-            if self.rule['mode'] not in ('auto', 'direct'):
-                raise GatewayRejected('原消息的按钮不属于指定机器人，请核对账号或选择直接领取')
-            return Entry('direct', entry.label, message.id, data=entry.data)
+        same_bot = self.from_bot(message)
+        if not same_bot:
+            # Cross-publisher activities have no trusted group quiz source.
+            self.private_only = True
+        if entry.kind == 'callback' and not same_bot:
+            # A publisher can delegate the DM quiz to another bot. The task
+            # authorizes the group button and private destination separately.
+            if self.rule['mode'] == 'direct':
+                return Entry('direct', entry.label, message.id, data=entry.data)
+            if self.rule['mode'] == 'mini_app':
+                raise GatewayRejected('原消息的小程序入口不属于指定机器人')
         return entry
 
     async def _same_source(self, entry):
@@ -408,7 +430,7 @@ class PacketSession:
     def popup(self, text, entry):
         if _RESUME.fullmatch(text):
             self.alert = Entry('resume', '', entry.message_id)
-        elif numeric_question(text) is not None:
+        elif numeric_question(text) is not None and (entry.private or not self.private_only):
             self.alert = entry, text
 
     async def _read_update(self):
@@ -435,12 +457,57 @@ class PacketSession:
                 if self.last_id and (message_id < self.last_id or (message_id == self.last_id and not edited)):
                     continue
                 message = await self._private_message(message_id)
+                self.reply_targets.add(message_id)
+                if not prompt and self._revision(message) == self.last_private:
+                    continue
             else:
                 message = await self._group_message(message_id)
-            text = message_text(message)
-            if private and not prompt and self.last_id == message_id and text == self.last_question:
-                continue
             return message, private, prompt
+
+    @staticmethod
+    def _revision(message):
+        # MessageEdited may replace just the keyboard or its callback data.
+        keys = []
+        for item in iter_message_buttons(message):
+            raw = getattr(item, 'button', item)
+            keys.append((type(raw), item.text, getattr(raw, 'data', None), getattr(raw, 'url', None)))
+        return message.id, message_text(message), tuple(keys), bool(getattr(message, 'media', None))
+
+    def _private_control(self, message, labels, answered):
+        mode = self.rule['mode']
+        if mode == 'direct':
+            return None
+        join = self.rule['join_text']
+        text = message_text(message)
+        if mode != 'mini_app' and len(labels) > 1 and numeric_question(text) is not None:
+            # A configured join label must never override a numeric choice.
+            return None
+        controls = []
+        for label in labels:
+            name = _DECORATION.sub('', label.strip())
+            if mode != 'mini_app' and not answered and name in _BEGIN:
+                controls.append(('begin', label))
+            elif answered and (name in _FINISH or label == join):
+                controls.append(('finish', label))
+            elif mode in ('auto', 'mini_app') and label == join:
+                controls.append(('join', label))
+        if not controls:
+            return None
+        if len(controls) != 1:
+            raise GatewayRejected('私聊中有多个可操作的活动按钮，请手动核对')
+        stage, label = controls[0]
+        if stage != 'join':
+            # Never infer a URL, webview, or arbitrary action from a familiar label.
+            if len(labels) != 1 or getattr(message, 'media', None):
+                raise GatewayRejected('私聊答题入口或收尾按钮不唯一，请手动核对')
+            if re.search(r'授权|支付|转账|付款|绑定|关注|订阅|分享|充值|提现|钱包|转发|邀请', text):
+                raise GatewayRejected('私聊要求额外操作，请手动核对')
+        entry = self.button_entry(message, label, private=True)
+        if stage == 'join' or (stage == 'finish' and label == join and mode == 'auto' and entry.is_app):
+            return entry
+        if entry.kind != 'callback':
+            raise GatewayRejected('答题或领取需唯一回调按钮，请手动核对')
+        return replace(entry, kind=stage, question=text)
 
     def _answer_labels(self, message, private):
         labels = [b.text for b in iter_message_buttons(message)]
@@ -452,7 +519,8 @@ class PacketSession:
                 labels.remove(entries[0])
         return labels
 
-    async def next_update(self, provider, *, can_answer=True):
+    async def next_update(self, provider, *, questions, receipt_only=False):
+        can_answer = questions < self.rule['questions']
         while True:
             update = await self._read_update()
             if isinstance(update, Entry):
@@ -460,6 +528,11 @@ class PacketSession:
             message, private, prompt = update
             message_id = message.id
             text = message_text(message)
+            if receipt_only:
+                # A completed claim must not consume a new quiz in the same chat.
+                if outcome := receipt(text):
+                    return outcome
+                continue
             labels = self._answer_labels(message, private)
             media = getattr(message, 'media', None)
             join = self.rule['join_text']
@@ -471,13 +544,20 @@ class PacketSession:
                 raise GatewayRejected('图片验证或媒体入口需要本人手动处理')
             if not prompt:
                 if _RESUME.fullmatch(text):
+                    if labels or media:
+                        raise GatewayRejected('回点提示包含其他操作，请手动核对')
+                    if private:
+                        self.resume_instruction = (message_id, text)
                     return Entry('resume', '', message_id)
                 if outcome := receipt(text):
                     return outcome
-                if not labels and re.fullmatch(r'(回答正确|答题成功|验证通过)[!！。]?', text):
-                    return '机器人已确认答题，请到 Telegram 核对活动结果'
-                if private and self.rule['mode'] in ('mini_app', 'auto') and join in labels:
-                    return self.button_entry(message, join, private=True)
+                if not labels and _ACCEPTED.fullmatch(text.strip()):
+                    # This can be a transient edit before a new claim keyboard.
+                    continue
+                if private and labels:
+                    control = self._private_control(message, labels, questions > 0)
+                    if control:
+                        return control
             if self.rule['mode'] == 'mini_app':
                 if labels:
                     raise GatewayRejected('未找到指定的参与按钮，请在机器人对话核对')
@@ -495,6 +575,8 @@ class PacketSession:
                         self.pending_prompt = (message_id, private, prompt)
                     continue
                 entry = Entry('reply', number, message.id, private, number, text)
+            elif private and set('0123456789').issubset(labels):
+                raise GatewayRejected('逐位数字键盘需要本人操作，未猜测或拆分答案')
             elif not private:
                 # A counter update or an unrelated group keyboard is not a quiz.
                 if prompt or numeric_question(text) is not None:
@@ -519,6 +601,7 @@ class PacketSession:
             if not await self._same_source(self.original):
                 raise GatewayRejected('原群领取入口已改变，请手动核对')
             message = await self._private_message(entry.message_id)
+            self.last_private = self._revision(message)
         elif entry.is_answer:
             message = await self._group_message(entry.message_id)
         else:
@@ -531,6 +614,11 @@ class PacketSession:
                     or (entry.kind == 'reply' and labels)
                     or (entry.kind != 'reply' and self._options(message, labels) != entry.options)):
                 raise GatewayRejected('题目或选项已变化，未提交答案')
+            return
+        if entry.kind in ('begin', 'finish'):
+            labels = [b.text for b in iter_message_buttons(message)]
+            if self._private_control(message, labels, entry.kind == 'finish') != entry:
+                raise GatewayRejected('私聊答题或领取步骤已变化，请手动核对')
             return
         if getattr(message, 'media', None) or self.button_entry(message, entry.label, private=True) != entry:
             raise GatewayRejected('私聊入口已发生变化，请手动核对')
@@ -545,7 +633,7 @@ class PacketSession:
         if not is_message_id(sent):
             raise GatewayUncertain('数字回复结果不确定')
         if entry.private:
-            self.last_id, self.last_question = entry.message_id, entry.question
+            self.last_id = entry.message_id
             self.reply_targets.update((entry.message_id, sent))
         return sent, None
 
@@ -563,6 +651,12 @@ class PacketSession:
         return self.sent_id, None
 
     async def callback(self, entry):
+        if self.resume_instruction and entry == self.original:
+            mid, text = self.resume_instruction
+            instruction = await self._private_message(mid)
+            if (message_text(instruction) != text or getattr(instruction, 'media', None)
+                    or any(iter_message_buttons(instruction))):
+                raise GatewayRejected('机器人回点提示已变化，请手动核对')
         await self.recheck(entry)
         request = self.api.functions.messages.GetBotCallbackAnswerRequest(
             peer=self.bot if entry.private else self.source, msg_id=entry.message_id, data=entry.data)
@@ -580,7 +674,6 @@ class PacketSession:
         if entry.private:
             self.last_id = entry.message_id
             self.reply_targets.add(entry.message_id)
-            self.last_question = entry.question or None
         return entry.message_id, result
 
     async def open_app(self, entry, source, authorize):

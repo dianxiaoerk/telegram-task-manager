@@ -183,7 +183,7 @@ export function validateForm(form: TaskForm): Record<string, string> {
     if (!Number.isInteger(packet.questions) || packet.questions < 1 || packet.questions > 3)
       errors.packet_questions = '每次处理 1 至 3 道题。'
     if (!packet.join_text.trim() || [...packet.join_text.trim()].length > 120)
-      errors.packet_join_text = '请填写小程序入口的完整按钮文字，最多 120 个字符。'
+      errors.packet_join_text = '请填写私聊入口或答题后按钮的完整文字，最多 120 个字符。'
   }
   if (form.kind === 'reply') {
     if (!form.reply_text.trim()) errors.reply_text = '请填写回复内容。'

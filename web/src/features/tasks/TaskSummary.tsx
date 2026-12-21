@@ -88,7 +88,8 @@ export function TaskSummary({
         <div className="summary-rule">
           <h4>{packetFlowName('direct', activity)}</h4>
           <p>
-            仅跟进可核实的来源机器人。遇到启动链接会发送 /start，最多等待 15 秒处理 1 道数字题。
+            仅跟进可核实的来源机器人，最多等待 15 秒处理 1
+            道数字题。如需指定私聊机器人，请选「机器人答题」或「自动识别」。
           </p>
         </div>
       )}
@@ -96,13 +97,16 @@ export function TaskSummary({
         <div className="summary-rule">
           <h4>{packetFlowName(packet.mode, activity)}</h4>
           <p>
-            仅跟进机器人 {packet.bot}，最多等待 {packet.timeout} 秒。
+            {packet.private_only ? `仅在 ${packet.bot} 私聊答题` : `跟进机器人 ${packet.bot}`}
+            ，最多等待 {packet.timeout} 秒。
           </p>
           <p>遇到匹配的启动链接时，向该机器人发送带活动参数的 /start 指令。</p>
           {packet.mode !== 'mini_app' && (
             <p>
-              最多处理 {packet.questions}{' '}
-              道题。群内或私聊算术题优先在本地计算，点击唯一选项或按题意回复数字。
+              最多处理 {packet.questions} 道题。
+              {packet.private_only ? '等待机器人主动私聊或更新题目。' : '可处理群内和私聊题目。'}
+              本地计算算术题，点击唯一选项或回复数字。答题后可点击「{packet.join_text}
+              」或常用领取按钮，也可按明确提示回点原群入口一次。
             </p>
           )}
           {(packet.ai === 'text' || packet.ai === 'vision') && (
