@@ -7,7 +7,7 @@ import { presetForm } from '../src/features/tasks/presets'
 import { type TaskForm, toDraft, validateForm } from '../src/lib/taskForm'
 import type { PacketRule, Settings } from '../src/types'
 
-const defaults = { bot: '', questions: 1, timeout: 30, join_text: '参与抽奖' }
+const defaults = { bot: '', questions: 1, timeout: 30, join_text: '领取红包' }
 const option = (name: string) => screen.getByRole('radio', { name })
 
 const service = {
@@ -22,8 +22,9 @@ function mount(
   packet?: PacketRule,
   errors: Record<string, string> = {},
   aiSettings?: Settings['ai'],
+  preset: 'packet' | 'giveaway' = 'packet',
 ) {
-  let form = presetForm('packet', 'test', 'Asia/Shanghai')
+  let form = presetForm(preset, 'test', 'Asia/Shanghai')
   form.sender = '@sender'
   form.target = '-123'
   if (packet) form.steps[0].packet = packet
@@ -58,7 +59,7 @@ describe('领取方式', () => {
 
     for (const [name, mode] of [
       ['机器人答题', 'quiz'],
-      ['小程序抽奖', 'mini_app'],
+      ['小程序领取', 'mini_app'],
       ['自动识别', 'auto'],
     ]) {
       await user.click(option(name))
@@ -81,7 +82,7 @@ describe('领取方式', () => {
     await user.keyboard('{ArrowRight}')
     expect(option('机器人答题')).toBeChecked()
     expect(screen.getByText(/人机验证.*图片.*歧义.*手动/)).toBeVisible()
-    expect(screen.queryByLabelText(/抽奖按钮/)).toBeNull()
+    expect(screen.queryByLabelText(/私聊领取按钮/)).toBeNull()
     await user.type(screen.getByLabelText(/领取机器人/), '123456')
     await user.selectOptions(screen.getByRole('combobox'), '3')
     const timeout = screen.getByRole('spinbutton')
@@ -108,11 +109,11 @@ describe('领取方式', () => {
     const user = userEvent.setup()
     const saved = { ...defaults, mode: 'mini_app' as const, bot: '123456', join_text: '去抽奖' }
     const form = mount(saved)
-    expect(option('小程序抽奖')).toBeChecked()
+    expect(option('小程序领取')).toBeChecked()
     expect(screen.queryByRole('combobox')).toBeNull()
-    const join = screen.getByLabelText(/抽奖按钮/)
+    const join = screen.getByLabelText(/私聊领取按钮/)
     expect(join).toHaveValue('去抽奖')
-    expect(screen.getByText(/工作台.*待确认.*点击.*可能自动参与/)).toBeVisible()
+    expect(screen.getByText(/工作台.*待确认.*活动页面.*回执/)).toBeVisible()
     await user.clear(join)
     await user.type(join, '立即参与')
     await user.click(option('自动识别'))
@@ -121,7 +122,7 @@ describe('领取方式', () => {
     expect(screen.getByText(/普通算术题/)).toBeVisible()
     expect(screen.getByText(/待确认/)).toBeVisible()
     await user.selectOptions(screen.getByRole('combobox'), '2')
-    await user.clear(screen.getByLabelText(/抽奖按钮/))
+    await user.clear(screen.getByLabelText(/私聊领取按钮/))
     expect(validateForm(form()).packet_join_text).toBeTruthy()
     await user.click(option('机器人答题'))
     expect(form().steps[0].packet).toEqual({
@@ -143,13 +144,13 @@ describe('领取方式', () => {
     }
     const form = mount(saved)
     expect(screen.getByRole('combobox')).toHaveDisplayValue('请选择题数')
-    fireEvent.click(option('小程序抽奖'))
+    fireEvent.click(option('小程序领取'))
     expect(form().steps[0].packet).toEqual({ ...saved, mode: 'mini_app', questions: 1 })
     expect(validateForm(form())).toEqual({})
     fireEvent.click(option('机器人答题'))
     fireEvent.click(option('自动识别'))
-    expect(screen.getByLabelText(/抽奖按钮/)).toHaveValue(saved.join_text)
-    fireEvent.change(screen.getByLabelText(/抽奖按钮/), { target: { value: '奖'.repeat(121) } })
+    expect(screen.getByLabelText(/私聊领取按钮/)).toHaveValue(saved.join_text)
+    fireEvent.change(screen.getByLabelText(/私聊领取按钮/), { target: { value: '奖'.repeat(121) } })
     fireEvent.click(option('机器人答题'))
     expect(form().steps[0].packet).toEqual({
       ...defaults,
@@ -179,6 +180,17 @@ describe('领取方式', () => {
   })
 })
 
+it('抽奖采用独立的参与方式和报名按钮默认值', async () => {
+  const user = userEvent.setup()
+  const form = mount(undefined, {}, undefined, 'giveaway')
+  expect(option('直接参与')).toBeChecked()
+  expect(screen.queryByRole('radio', { name: '直接领取' })).toBeNull()
+  await user.click(option('自动识别'))
+  expect(screen.getByLabelText(/抽奖机器人/)).toBeRequired()
+  expect(screen.getByLabelText(/私聊抽奖按钮/)).toHaveValue('参与抽奖')
+  expect(form().steps[0].activity).toBe('giveaway')
+})
+
 describe('任务的 AI 答题授权', () => {
   it('配置服务后仍默认本地算术，主动选择后显示发送范围，切回本地删除 ai', async () => {
     const user = userEvent.setup()
@@ -206,7 +218,7 @@ describe('任务的 AI 答题授权', () => {
     const saved = { ...defaults, bot: '12345', mode: 'auto', ai: 'text' } as const
     const form = mount(saved, {}, service)
     expect(option('AI 文字题')).toBeChecked()
-    fireEvent.click(option('小程序抽奖'))
+    fireEvent.click(option('小程序领取'))
     expect(screen.queryByRole('group', { name: '答题方式' })).toBeNull()
     expect(form().steps[0].packet).toStrictEqual({ ...defaults, bot: saved.bot, mode: 'mini_app' })
     expect(saved.ai).toBe('text')

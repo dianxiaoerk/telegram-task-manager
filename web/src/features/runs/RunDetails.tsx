@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, Clock3, ExternalLink, MessageSquare, MousePointer2, Square } from 'lucide-react'
 import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
-import { dateTime, kindLabel, triggerLabel } from '../../lib/format'
+import { activityLabel, dateTime, kindLabel, triggerLabel } from '../../lib/format'
 import { useMutation, useResource } from '../../lib/hooks'
 import type { AppPrompt, Run, RunDetail, RunStatus } from '../../types'
 import {
@@ -91,8 +91,20 @@ export function RunDetails({
               </div>
               <div>
                 <dt>任务类型</dt>
-                <dd>{kindLabel[run.kind]}</dd>
+                <dd>{run.activity ? activityLabel[run.activity] : kindLabel[run.kind]}</dd>
               </div>
+              {run.activity === 'giveaway' && (
+                <>
+                  <div>
+                    <dt>报名结果</dt>
+                    <dd>待活动回执确认</dd>
+                  </div>
+                  <div>
+                    <dt>开奖结果</dt>
+                    <dd>到活动中查看</dd>
+                  </div>
+                </>
+              )}
               <div>
                 <dt>创建时间</dt>
                 <dd>{dateTime(run.created_at, { second: '2-digit' })}</dd>
@@ -124,7 +136,13 @@ export function RunDetails({
               </Notice>
             )}
             {run.status === 'submitted' && (
-              <Notice>接口已经返回。本次记录尚未表示签到或业务操作成功。</Notice>
+              <Notice>
+                {run.activity === 'giveaway'
+                  ? '活动操作已提交，报名和开奖结果以活动方的回执为准。'
+                  : run.activity === 'red_packet'
+                    ? '领取流程的操作已提交，红包结果以 Telegram 回执为准。'
+                    : '接口已经返回。本次记录尚未表示签到或业务操作成功。'}
+              </Notice>
             )}
             {run.status === 'unknown' && (
               <Notice tone="warning">

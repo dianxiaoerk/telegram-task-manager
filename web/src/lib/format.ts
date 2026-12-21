@@ -1,8 +1,12 @@
-import type { RunStatus, Step, TaskKind } from '../types'
+import type { ActivityKind, RunStatus, Step, TaskKind } from '../types'
 export const kindLabel: Record<TaskKind, string> = {
   sign: '定时签到',
   monitor: '消息监听',
   reply: '自动回复',
+}
+export const activityLabel: Record<ActivityKind, string> = {
+  red_packet: '群组抢红包',
+  giveaway: '群组抽奖',
 }
 export const runLabel: Record<RunStatus, string> = {
   queued: '排队中',

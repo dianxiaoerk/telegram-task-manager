@@ -40,8 +40,8 @@ test('首次配置直接显示预设，概览快捷入口等待账号加载并�
   await page.reload()
   await expect(page.getByRole('heading', { name: '配置指南' })).toBeVisible()
   await expect(page.getByLabel('搜索任务')).toHaveCount(0)
-  await page.getByText('红包的关键词和按钮怎么填？').click()
-  await expect(page.getByText(/例如消息是/)).toBeVisible()
+  await page.getByText('红包和抽奖的关键词怎么填？').click()
+  await expect(page.getByText(/按活动类型选择预设/)).toBeVisible()
   await page.route('**/api/overview', async (route) => {
     const response = await route.fetch()
     const data = await response.json()
@@ -80,7 +80,7 @@ test('任务筛选下拉箭头内缩，窄屏和类型切换仍能正常使用',
   expect(style.appearance).toBe('none')
   expect(style.padding).toBeGreaterThanOrEqual(36)
   expect(style.position).toContain('12px')
-  await filter.selectOption('packet')
+  await filter.selectOption('red_packet')
   await page.getByLabel('任务状态筛选').selectOption('disabled')
   await page.getByRole('button', { name: '清除筛选' }).click()
   await expect(filter).toHaveValue('all')
@@ -173,6 +173,39 @@ test('红包预设只填一处按钮，保存前试算，实际模拟事件只�
   await expect(page.getByRole('dialog', { name: '执行详情' })).toContainText('已提交')
 })
 
+test('抽奖预设用参与文案并按独立类型保存', async ({ page }) => {
+  const { start, button, dialog, tasks } = await workspace(page)
+  await expect(page.getByRole('button', { name: '群组抢红包', exact: true })).toBeVisible()
+  await start('群组抽奖')
+  await expect(dialog.getByRole('radio', { name: '直接参与' })).toBeChecked()
+  await expect(dialog.getByLabel('抽奖关键词')).toHaveValue('抽奖')
+  await expect(dialog.getByLabel('参与按钮文字 *')).toHaveValue('参与抽奖')
+  await button('预览任务摘要').click()
+  await dialog.getByText('用群消息试算').click()
+  await button('按规则填入示例').click()
+  await button('只试算匹配').click()
+  await expect(dialog.getByText('匹配成功', { exact: true })).toBeVisible()
+  await button('保存为停用').click()
+  await expect(dialog).toHaveCount(0)
+  expect(await tasks()).toMatchObject([
+    {
+      name: '学习打卡群 · 群组抽奖',
+      enabled: false,
+      steps: [{ type: 'click', text: '参与抽奖', activity: 'giveaway' }],
+    },
+  ])
+  const detail = page.locator('.task-detail')
+  await detail.getByRole('switch').click()
+  await detail.getByRole('button', { name: '匹配试算' }).click()
+  await button('按规则填入示例').click()
+  await button('投递虚拟消息').click()
+  await button('查看本次执行').click()
+  const run = page.getByRole('dialog', { name: '执行详情' })
+  await expect(run.getByText('报名结果', { exact: true })).toBeVisible()
+  await expect(run.getByText('开奖结果', { exact: true })).toBeVisible()
+  await expect(run.getByText('待活动回执确认', { exact: true })).toBeVisible()
+})
+
 test('多条签到按行导入，随机间隔与多行单条保存、回读和执行一致', async ({ page }) => {
   const { start, dialog, button, tasks } = await workspace(page)
   await start('群组签到')
@@ -242,7 +275,7 @@ test('机器人答题预设验证、试算、修改按钮以及小程序模式�
   ])
   await page.locator('.task-detail').getByRole('button', { name: '编辑配置' }).click()
   await expect(dialog.getByRole('radio', { name: '机器人答题' })).toBeChecked()
-  await dialog.getByRole('radio', { name: '小程序抽奖' }).check()
+  await dialog.getByRole('radio', { name: '小程序领取' }).check()
   await dialog.locator('#task-packet_join_text').fill('🎁 立即参与')
   await dialog.locator('#task-packet_timeout').fill('45')
   await button('预览任务摘要').click()

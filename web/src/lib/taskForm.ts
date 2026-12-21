@@ -1,11 +1,12 @@
 import { newIdentifier } from './identifiers'
-import type { PacketRule, Step, Task, TaskDraft, TaskKind } from '../types'
+import type { ActivityKind, PacketRule, Step, Task, TaskDraft, TaskKind } from '../types'
 import { lines } from './format'
 export interface StepInput {
   id: string
   type: Step['type'] | 'random-send'
   value: string
   maxValue?: string
+  activity?: ActivityKind
   packet?: PacketRule
 }
 export interface TaskForm {
@@ -58,6 +59,7 @@ export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'):
         ? { maxValue: String(step.max_seconds) }
         : {}),
       ...(step.type === 'click' && step.packet ? { packet: step.packet } : {}),
+      ...(step.type === 'click' && step.activity ? { activity: step.activity } : {}),
     })) ?? [{ id: newIdentifier(), type: 'send', value: '' }],
     include: task?.match.include.join(String.fromCharCode(10)) ?? '',
     exclude: task?.match.exclude.join(String.fromCharCode(10)) ?? '',
@@ -193,18 +195,17 @@ function toStep(step: StepInput, kind: TaskKind): Step {
     if (step.maxValue?.trim()) wait.max_seconds = Number(step.maxValue)
     return wait
   }
-  if (kind === 'monitor' && step.packet) {
-    return {
-      type: 'click',
-      text: step.value,
-      packet: {
+  const click: Extract<Step, { type: 'click' }> = { type: 'click', text: step.value }
+  if (kind === 'monitor') {
+    if (step.activity) click.activity = step.activity
+    if (step.packet)
+      click.packet = {
         ...step.packet,
         bot: step.packet.bot.trim(),
         join_text: step.packet.join_text.trim(),
-      },
-    }
+      }
   }
-  return { type: 'click', text: step.value }
+  return click
 }
 export function toDraft(form: TaskForm): TaskDraft {
   return {

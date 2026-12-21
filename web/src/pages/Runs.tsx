@@ -9,7 +9,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { RunDetails } from '../features/runs/RunDetails'
-import { dateTime, runLabel, triggerLabel } from '../lib/format'
+import { activityLabel, dateTime, runLabel, triggerLabel } from '../lib/format'
 import { navigate, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run } from '../types'
 import { Button, Empty, ErrorNotice, Icon, Loading, RunBadge } from '../components/ui'
@@ -111,6 +111,7 @@ export function RunsPage() {
                     <span>
                       <strong>{run.current_task_name ?? run.task_name}</strong>
                       <small>
+                        {run.activity && `${activityLabel[run.activity]} · `}
                         {run.account_name} · {run.target}
                       </small>
                     </span>

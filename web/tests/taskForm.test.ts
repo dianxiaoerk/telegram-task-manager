@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { toDraft, toForm, validateForm } from '../src/lib/taskForm'
 import { lines, runLabel, runTone } from '../src/lib/format'
-import { hasLinkedButton, packetButton, presetForm } from '../src/features/tasks/presets'
+import {
+  activityOf,
+  hasLinkedButton,
+  packetButton,
+  presetForm,
+} from '../src/features/tasks/presets'
 const valid = () => ({
   ...toForm(undefined, 'account-1'),
   name: '每日签到',
@@ -14,9 +19,25 @@ describe('任务草稿与服务边界', () => {
     const draft = toDraft({ ...form, ...packetButton(form, '  🎁 立即 领取  '), target: '-123' })
     expect(hasLinkedButton(draft)).toBe(true)
     expect(draft.match.buttons).toEqual(['🎁 立即 领取'])
-    expect(draft.steps).toEqual([{ type: 'click', text: '🎁 立即 领取' }])
+    expect(draft.steps).toEqual([{ type: 'click', text: '🎁 立即 领取', activity: 'red_packet' }])
     expect(draft.enabled).toBe(false)
     expect(draft.schedule).toBeNull()
+  })
+  it('抽奖保存为独立用途，并能识别已有的抽奖任务', () => {
+    const form = { ...presetForm('giveaway', 'account-1', 'Asia/Shanghai'), target: '-123' }
+    const draft = toDraft(form)
+    expect(draft).toMatchObject({
+      name: '群组抽奖',
+      enabled: false,
+      match: { include: ['抽奖'], buttons: ['参与抽奖'], exclude: ['已开奖', '已结束'] },
+      steps: [{ type: 'click', text: '参与抽奖', activity: 'giveaway' }],
+    })
+    expect(
+      toDraft(toForm({ id: 'raffle', revision: 1, created_at: '', updated_at: '', ...draft })),
+    ).toEqual(draft)
+    expect(
+      activityOf({ ...draft, name: '群组抢红包', steps: [{ type: 'click', text: '参与抽奖' }] }),
+    ).toBe('giveaway')
   })
   it('群组签到预设只发送消息，禁止把私聊机器人的点击步骤加到群组', () => {
     const form = { ...presetForm('sign', 'account-1', 'Asia/Shanghai'), target: '-1002000000001' }

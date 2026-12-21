@@ -1,8 +1,8 @@
 import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
-import { kindLabel, stepLabel, timezoneLabel } from '../../lib/format'
+import { stepLabel, timezoneLabel } from '../../lib/format'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
-import { flowNames, isPacketTask, packetOf } from './presets'
+import { activityOf, packetFlowName, packetOf, taskKindLabel } from './presets'
 export function TaskSummary({
   task,
   accounts,
@@ -20,7 +20,7 @@ export function TaskSummary({
     <div className="task-summary">
       <div className="summary-title">
         <h3>{task.name}</h3>
-        <Badge tone="blue">{isPacketTask(task) ? '群组抢红包' : kindLabel[task.kind]}</Badge>
+        <Badge tone="blue">{taskKindLabel(task)}</Badge>
         <Badge tone={task.enabled ? 'green' : 'neutral'}>{task.enabled ? '启用' : '停用'}</Badge>
       </div>
       <dl className="summary-grid">
@@ -74,7 +74,7 @@ export function TaskSummary({
       )}
       {packet && (
         <div className="summary-rule">
-          <h4>{flowNames[packet.mode]}</h4>
+          <h4>{packetFlowName(packet.mode, activityOf(task))}</h4>
           <p>
             仅跟进机器人 {packet.bot}，最多等待 {packet.timeout} 秒。
           </p>

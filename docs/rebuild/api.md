@@ -26,9 +26,11 @@
 - POST /ai/test {kind:'text'|'vision'} → {ok,elapsed_ms}。服务端固定的合成单选题，使用当前服务额度。
 - GET /health → {status:'ok',version,mode}
 
-TaskDraft = {name,kind:'sign'|'monitor'|'reply',account_id,target,enabled,schedule:{time,timezone}|null,steps:[{type:'send',text}|{type:'wait',seconds,max_seconds?}|{type:'click',text,packet?}],match:{include:[string],exclude:[string],buttons:[string],sender:string|null},reply:{text,daily_limit,retract_after:number|null}}。
+TaskDraft = {name,kind:'sign'|'monitor'|'reply',account_id,target,enabled,schedule:{time,timezone}|null,steps:[{type:'send',text}|{type:'wait',seconds,max_seconds?}|{type:'click',text,activity?,packet?}],match:{include:[string],exclude:[string],buttons:[string],sender:string|null},reply:{text,daily_limit,retract_after:number|null}}。
 
 可选的 max_seconds 指定随机等待上限，须满足 0 ≤ seconds ≤ max_seconds ≤ 3600，所有等待按上限合计最多 7200 秒。未传时为固定等待。packet 仅用于 monitor 最后一个点击步骤，前面只允许等待，按钮须与 match.buttons 中唯一标签相同。格式为 {mode:'quiz'|'mini_app'|'auto',bot,timeout?:5..300,questions?:1..3,join_text?:string,ai?:'off'|'text'|'vision'}。默认等待 30 秒、1 道题、私聊按钮「参与抽奖」、本地算术。正式环境保存时把 bot 绑定到核验过的机器人数字 ID。原有仅点击步骤继续按直接领取执行。
+
+监听的点击步骤可选 activity（red_packet 或 giveaway），用于标记活动用途；已有任务可以保留原配置。领取和参与使用同一套匹配与防重，活动用途不会改变按钮提交方式。
 
 签到的发送步骤还支持 {type:'send',choices:[string]}，每步独立随机选择并发送一条，可跨步骤抽到相同内容。choices 包含 2 至 20 条单行消息，每条最多 4096 个字符，与 text 二选一。
 
@@ -37,6 +39,8 @@ Task = TaskDraft + {id,revision,created_at,updated_at,last_run?:Run|null,next_ru
 Account = {id,name,username,enabled,status:'online'|'offline'|'connecting'|'error',revision,created_at,updated_at,mode:'demo'|'live'}。
 
 Run = {id,task_id,task_name,current_task_name?:string,account_id,account_name,target,kind,trigger:'manual'|'schedule'|'event',status:'queued'|'running'|'submitted'|'succeeded'|'failed'|'cancelled'|'unknown',reason,created_at,started_at,finished_at,task_revision}。task_name 是执行时保存的任务名称，任务仍存在且已改名时同时返回 current_task_name。M1 执行器只写到 submitted；succeeded 预留给未来可信回执流程，目前没有 HTTP 结果接收入口。
+
+已识别用途的群活动运行会返回可选的 activity。参与操作的 submitted 表示已提交，报名与开奖结果以活动回执为准。
 
 Action = {id,run_id,step_index,type,status,created_at,finished_at,message_id?,reason}，不暴露真实回调。
 

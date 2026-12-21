@@ -1,9 +1,10 @@
 import { Button, Field } from '../../components/ui'
 import { type EditorFields, ReplyFields, ScheduleFields } from './TaskFields'
-import { packetButton, type Preset } from './presets'
+import { activityDefaults, isActivityPreset, packetButton, type Preset } from './presets'
 import { SignSequence } from './SignSequence'
 import { PacketFlowFields } from './PacketFlowFields'
 import { useWorkbench } from '../../context'
+import type { ActivityKind } from '../../types'
 
 function Examples({ values, choose }: { values: string[]; choose: (value: string) => void }) {
   return (
@@ -18,42 +19,49 @@ function Examples({ values, choose }: { values: string[]; choose: (value: string
   )
 }
 
-export function PacketFields(fields: EditorFields) {
+export function PacketFields({ activity, ...fields }: EditorFields & { activity?: ActivityKind }) {
   const { form, errors, update, change } = fields
   const { settings } = useWorkbench()
+  const category = activity ?? form.steps[0].activity ?? 'red_packet'
+  const giveaway = category === 'giveaway'
+  const defaults = activityDefaults[category]
   function setButton(text: string) {
     change(packetButton(form, text))
   }
   return (
     <>
-      <PacketFlowFields {...fields} aiSettings={settings?.ai} />
+      <PacketFlowFields {...fields} activity={category} aiSettings={settings?.ai} />
       <Field
-        label="红包关键词"
+        label={giveaway ? '抽奖关键词' : '红包关键词'}
         htmlFor="task-include"
         error={errors.include}
-        hint="按群里实际消息填写，例如「红包」或「抽奖」。每行一个，命中任意一个即可。留空表示正文不限。"
+        hint="按群里的实际消息填写。每行一个，命中任意一个即可。留空表示正文不限。"
       >
         <textarea
           rows={2}
           value={form.include}
-          placeholder="例如：红包"
+          placeholder={`例如：${defaults.keyword}`}
           onChange={(event) => update('include', event.target.value)}
         />
       </Field>
       <Field
-        label="领取按钮文字 *"
+        label={giveaway ? '参与按钮文字 *' : '领取按钮文字 *'}
         htmlFor="task-step-0"
         error={errors['step-0'] || errors.buttons}
         hint="按原样填入一个按钮上的全部文字，包括表情和标点。匹配和点击都会用这段文字。"
       >
         <input
           value={form.buttons}
-          placeholder="例如：领取红包"
+          placeholder={`例如：${defaults.button}`}
           onChange={(event) => setButton(event.target.value)}
         />
       </Field>
       <Examples
-        values={['领取红包', '抢红包', '立即领取', '领取', '参与抽奖']}
+        values={
+          giveaway
+            ? ['参与抽奖', '立即参与', '报名抽奖']
+            : ['领取红包', '抢红包', '立即领取', '领取']
+        }
         choose={setButton}
       />
       <div className="form-grid">
@@ -61,7 +69,7 @@ export function PacketFields(fields: EditorFields) {
           label="指定发送者（可选）"
           htmlFor="task-sender"
           error={errors.sender}
-          hint="可限制为发红包的机器人，留空表示群内所有发送者。"
+          hint="可填写发布活动的机器人，留空表示群内所有发送者。"
         >
           <input
             placeholder="@bot 或数字 ID"
@@ -78,7 +86,7 @@ export function PacketFields(fields: EditorFields) {
           <textarea
             rows={3}
             value={form.exclude}
-            placeholder="例如：已领完"
+            placeholder={giveaway ? '例如：已开奖' : '例如：已领完'}
             onChange={(event) => update('exclude', event.target.value)}
           />
         </Field>
@@ -89,7 +97,7 @@ export function PacketFields(fields: EditorFields) {
 
 export function GuidedRules({ preset, ...fields }: EditorFields & { preset: Preset }) {
   const { form, update, errors } = fields
-  if (preset === 'packet') return <PacketFields {...fields} />
+  if (isActivityPreset(preset)) return <PacketFields {...fields} />
   if (preset === 'reply')
     return (
       <>

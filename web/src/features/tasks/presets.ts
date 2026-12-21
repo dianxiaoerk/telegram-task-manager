@@ -1,6 +1,7 @@
 import type { TaskForm } from '../../lib/taskForm'
 import { toForm } from '../../lib/taskForm'
-import type { TaskDraft } from '../../types'
+import { activityLabel, kindLabel } from '../../lib/format'
+import type { ActivityKind, PacketRule, TaskDraft } from '../../types'
 
 export const presets = {
   sign: {
@@ -9,9 +10,14 @@ export const presets = {
     action: '设置签到',
   },
   packet: {
-    title: '群组抢红包',
-    description: '直接领取、机器人算术答题，或确认打开抽奖小程序。',
+    title: activityLabel.red_packet,
+    description: '识别群红包，直接领取或跟进领取机器人的答题流程。',
     action: '设置抢红包',
+  },
+  giveaway: {
+    title: activityLabel.giveaway,
+    description: '识别抽奖消息，报名参与或确认打开活动小程序。',
+    action: '设置抽奖',
   },
   reply: {
     title: '关键词回复',
@@ -22,6 +28,14 @@ export const presets = {
 
 export type Preset = keyof typeof presets
 export const presetNames = Object.keys(presets) as Preset[]
+export function isActivityPreset(preset?: Preset) {
+  return preset === 'packet' || preset === 'giveaway'
+}
+
+export const activityDefaults = {
+  red_packet: { keyword: '红包', button: '领取红包', exclude: '已领完\n已抢完\n已结束' },
+  giveaway: { keyword: '抽奖', button: '参与抽奖', exclude: '已开奖\n已结束' },
+} as const
 
 export function presetForm(preset: Preset, accountId: string, timezone: string): TaskForm {
   const form = toForm(undefined, accountId, timezone)
@@ -30,11 +44,14 @@ export function presetForm(preset: Preset, accountId: string, timezone: string):
   if (preset === 'sign') {
     form.scheduled = true
     form.steps[0].value = '签到'
-  } else if (preset === 'packet') {
+  } else if (isActivityPreset(preset)) {
+    const activity = preset === 'giveaway' ? 'giveaway' : 'red_packet'
+    const defaults = activityDefaults[activity]
     form.kind = 'monitor'
-    form.include = '红包'
-    form.exclude = '已领完\n已抢完\n已结束'
-    return { ...form, ...packetButton(form, '领取红包') }
+    form.include = defaults.keyword
+    form.exclude = defaults.exclude
+    form.steps[0].activity = activity
+    return { ...form, ...packetButton(form, defaults.button) }
   } else {
     form.kind = 'reply'
   }
@@ -50,27 +67,41 @@ export function packetButton(form: TaskForm, label: string) {
 }
 
 export function hasLinkedButton(task: TaskDraft) {
-  const [step] = task.steps
+  const step = task.steps.at(-1)
   return (
     task.kind === 'monitor' &&
-    task.steps.length === 1 &&
-    step.type === 'click' &&
+    step?.type === 'click' &&
+    task.steps.slice(0, -1).every((step) => step.type === 'wait') &&
     task.match.buttons.length === 1 &&
     task.match.buttons[0] === step.text
   )
 }
 
-export function isPacketTask(task: TaskDraft) {
-  if (task.kind === 'monitor' && packetOf(task)) return true
-  return (
-    hasLinkedButton(task) &&
-    [task.name, ...task.match.include, ...task.match.buttons].some((value) =>
-      value.includes('红包'),
-    )
-  )
+export function activityOf(task: TaskDraft): ActivityKind | undefined {
+  const entry = task.steps.at(-1)
+  if (entry?.type !== 'click' || !hasLinkedButton(task)) return
+  if (entry.activity) return entry.activity
+  for (const text of [entry.text, task.name, ...task.match.include]) {
+    const redPacket = text.includes('红包')
+    const giveaway = text.includes('抽奖')
+    if (giveaway !== redPacket) return giveaway ? 'giveaway' : 'red_packet'
+  }
 }
 
-export const flowNames = { quiz: '机器人答题', mini_app: '小程序抽奖', auto: '自动识别' }
+export function isPacketTask(task: TaskDraft) {
+  return !!activityOf(task) || (task.kind === 'monitor' && !!packetOf(task))
+}
+
+export function taskKindLabel(task: TaskDraft) {
+  const activity = activityOf(task)
+  return activity ? activityLabel[activity] : isPacketTask(task) ? '群组活动' : kindLabel[task.kind]
+}
+
+export function packetFlowName(mode: PacketRule['mode'] | 'direct', activity?: ActivityKind) {
+  if (mode === 'direct') return activity === 'giveaway' ? '直接参与' : '直接领取'
+  if (mode === 'mini_app') return activity === 'red_packet' ? '小程序领取' : '小程序抽奖'
+  return mode === 'quiz' ? '机器人答题' : '自动识别'
+}
 
 export function packetOf(task: TaskDraft) {
   const final = task.steps.at(-1)

@@ -12,7 +12,7 @@ import time
 from telethon import Button, TelegramClient, events, types, utils
 
 from .execution.events import event_key
-from .models import DomainError
+from .models import DomainError, task_activity
 from .tasks.configuration import update_task
 from .tasks.message_links import parse_message_link
 from .tasks.packet_requests import PacketPreview, confirm_packet, preview_packet
@@ -218,9 +218,11 @@ class ControlBot:
                                 buttons=buttons, parse_mode=None, link_preview=False)
             return
         token, expires = self._new_confirmation()
+        activity = task_activity(task)
+        label = {'red_packet': '领取红包', 'giveaway': '参与抽奖'}.get(activity, '领取／参与')
         text = (f"{self.title(task)}\n原消息 #{message_id}\n按钮「{task['steps'][-1]['text']}」\n\n"
-                '点击下方按钮才会提交领取或参与。')
-        sent = await event.respond(text, buttons=[[Button.inline('领取／参与', f'v3:confirm:{token}')]],
+                f'点击下方按钮才会提交{label}。')
+        sent = await event.respond(text, buttons=[[Button.inline(label, f'v3:confirm:{token}')]],
                                    parse_mode=None, link_preview=False)
         self.confirmations[token] = Confirmation(task['id'], task['revision'], 'packet', sent.id, expires, preview)
 

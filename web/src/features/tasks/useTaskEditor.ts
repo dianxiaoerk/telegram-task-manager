@@ -6,7 +6,7 @@ import { toDraft, toForm, validateDestination, validateForm } from '../../lib/ta
 import type { TaskForm } from '../../lib/taskForm'
 import type { Account, Items, Task, TaskDraft } from '../../types'
 import { activeTaskConflicts, mergeTaskForms, taskPatch } from './taskChanges'
-import { presetForm, type Preset } from './presets'
+import { isActivityPreset, presetForm, type Preset } from './presets'
 
 function fieldKey(key: string) {
   const packet = /^steps[.]\d+[.]packet[.](\w+)/.exec(key)
@@ -125,8 +125,8 @@ export function useTaskEditor(
     }
     if (preset === 'reply' && !choosing && !form.include.trim())
       invalid.include = '请填写至少一个需要回复的关键词。'
-    if (preset === 'packet' && !choosing && !form.steps[0].value.trim())
-      invalid['step-0'] = '请填写群消息上的领取按钮文字。'
+    if (isActivityPreset(preset) && !choosing && !form.steps[0].value.trim())
+      invalid['step-0'] = '请填写群消息上对应的完整按钮文字。'
     setErrors(invalid)
     if (Object.keys(invalid).length) return
     mutation.clearError()

@@ -1,5 +1,6 @@
 export type Mode = 'demo' | 'live'
 export type TaskKind = 'sign' | 'monitor' | 'reply'
+export type ActivityKind = 'red_packet' | 'giveaway'
 export type RunStatus =
   'queued' | 'running' | 'submitted' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'
 export interface Session {
@@ -32,7 +33,7 @@ export type Step =
   | { type: 'send'; text: string }
   | { type: 'send'; choices: string[] }
   | { type: 'wait'; seconds: number; max_seconds?: number }
-  | { type: 'click'; text: string; packet?: PacketRule }
+  | { type: 'click'; text: string; activity?: ActivityKind; packet?: PacketRule }
 export interface TaskDraft {
   name: string
   kind: TaskKind
@@ -62,6 +63,7 @@ export interface Run {
   target: string
   kind: TaskKind
   trigger: 'manual' | 'schedule' | 'event'
+  activity?: ActivityKind
   status: RunStatus
   reason: string
   created_at: string

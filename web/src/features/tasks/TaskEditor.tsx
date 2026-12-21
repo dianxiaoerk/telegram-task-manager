@@ -13,7 +13,7 @@ import { GuidedRules, PacketFields } from './GuidedRules'
 import { SignSequence, supportsSignSequence } from './SignSequence'
 import { KindPicker, MatchFields, ReplyFields, ScheduleFields, StepFields } from './TaskFields'
 import { DraftTrial } from './MessageSample'
-import { isPacketTask, presets, type Preset } from './presets'
+import { activityOf, isPacketTask, presets, taskKindLabel, type Preset } from './presets'
 
 interface TaskEditorProps {
   task?: Task
@@ -359,14 +359,14 @@ export function TaskEditor({
                   ) : linked ? (
                     <section className="form-section">
                       <div className="form-section-title">
-                        <h3>红包与抽奖</h3>
+                        <h3>{taskKindLabel(task)}</h3>
                         {!form.steps[0].packet && (
                           <Button variant="ghost" onClick={() => setAdvanced(true)}>
                             分别编辑条件和步骤
                           </Button>
                         )}
                       </div>
-                      <PacketFields {...fields} />
+                      <PacketFields {...fields} activity={activityOf(task)} />
                     </section>
                   ) : (
                     <>

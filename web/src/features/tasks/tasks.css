@@ -1,7 +1,7 @@
 /* Start with an example of the action the user is configuring. */
 .preset-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px;
 }
 .preset-card {
@@ -20,6 +20,10 @@
 .preset-packet {
   --accent: #bf412c;
   --tint: #fff0e9;
+}
+.preset-giveaway {
+  --accent: #6944b4;
+  --tint: #f2edfc;
 }
 .preset-reply {
   --accent: #087361;
@@ -362,9 +366,13 @@
   width: 36px;
   height: 36px;
 }
-.kind-packet {
+.kind-red_packet {
   background: #fff0e9;
   color: #bf412c;
+}
+.kind-giveaway {
+  background: #f2edfc;
+  color: #6944b4;
 }
 .task-row-main {
   grid-area: 1 / 1;
@@ -523,6 +531,9 @@
   }
   .preset-grid:not(.compact) .preset-card {
     flex-direction: row;
+  }
+  .compact.preset-grid:not(.preset-picker *) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .preset-grid:not(.compact) .example-scene {
     width: 29%;

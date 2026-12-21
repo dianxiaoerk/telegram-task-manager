@@ -12,12 +12,13 @@ import {
   Play,
   Plus,
   Search,
+  Ticket,
   Trash2,
   X,
 } from 'lucide-react'
 import { useWorkbench } from '../context'
 import { endpointId, isRevisionConflict, request } from '../lib/api'
-import { dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
+import { activityLabel, dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
 import { navigate, useMutation, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run, Task } from '../types'
 import {
@@ -39,7 +40,7 @@ import {
   FirstTaskHelp,
   TaskPresets,
 } from '../features/tasks/TaskPresets'
-import { isPacketTask, presetNames, type Preset } from '../features/tasks/presets'
+import { activityOf, presetNames, taskKindLabel, type Preset } from '../features/tasks/presets'
 import { newIdentifier } from '../lib/identifiers'
 import { TaskSummary } from '../features/tasks/TaskSummary'
 import { RunConfirmation } from '../features/tasks/RunConfirmation'
@@ -125,7 +126,7 @@ export function TasksPage() {
   const online = accounts.some((account) => account.enabled && account.status === 'online')
   const filtered = tasks.filter(
     (task) =>
-      (kind === 'all' || task.kind === kind || (kind === 'packet' && isPacketTask(task))) &&
+      (kind === 'all' || task.kind === kind || activityOf(task) === kind) &&
       (status === 'all' || task.enabled === (status === 'enabled')) &&
       `${task.name} ${task.target} ${accounts.find((account) => account.id === task.account_id)?.name || ''}`
         .toLocaleLowerCase()
@@ -202,7 +203,8 @@ export function TasksPage() {
                     }}
                   >
                     <option value="all">全部类型</option>
-                    <option value="packet">群组抢红包</option>
+                    <option value="red_packet">{activityLabel.red_packet}</option>
+                    <option value="giveaway">{activityLabel.giveaway}</option>
                     {Object.entries(kindLabel).map(([value, text]) => (
                       <option key={value} value={value}>
                         {text}
@@ -251,7 +253,7 @@ export function TasksPage() {
                   <div className="task-rows">
                     {visible.map((task) => {
                       const account = accounts.find((item) => item.id === task.account_id)
-                      const packet = isPacketTask(task)
+                      const activity = activityOf(task)
                       return (
                         <div
                           key={task.id}
@@ -265,23 +267,25 @@ export function TasksPage() {
                             aria-current={task.id === selectedId ? 'true' : undefined}
                             onClick={() => navigate('tasks', { task: task.id })}
                           >
-                            <span className={`kind-icon kind-${packet ? 'packet' : task.kind}`}>
+                            <span className={`kind-icon kind-${activity ?? task.kind}`}>
                               <Icon
                                 icon={
-                                  packet
-                                    ? Gift
-                                    : task.kind === 'sign'
-                                      ? CalendarCheck2
-                                      : task.kind === 'monitor'
-                                        ? Radio
-                                        : MessagesSquare
+                                  activity === 'giveaway'
+                                    ? Ticket
+                                    : activity === 'red_packet'
+                                      ? Gift
+                                      : task.kind === 'sign'
+                                        ? CalendarCheck2
+                                        : task.kind === 'monitor'
+                                          ? Radio
+                                          : MessagesSquare
                                 }
                               />
                             </span>
                             <span className="task-row-main">
                               <strong>{task.name}</strong>
                               <span className="task-row-meta">
-                                {packet ? '群组抢红包' : kindLabel[task.kind]}
+                                {taskKindLabel(task)}
                                 <span className="compact-schedule">
                                   {' '}
                                   ·{' '}
@@ -476,7 +480,7 @@ function TaskDetail({
       <div className="detail-content">
         <div className="detail-heading">
           <div className="inline-actions">
-            <Badge tone="blue">{isPacketTask(task) ? '群组抢红包' : kindLabel[task.kind]}</Badge>
+            <Badge tone="blue">{taskKindLabel(task)}</Badge>
             <Badge>版本 {task.revision}</Badge>
           </div>
           <h2 id="task-detail-title" tabIndex={-1} ref={heading}>

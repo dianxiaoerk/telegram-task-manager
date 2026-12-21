@@ -49,7 +49,7 @@ test('AI 普通题按任务启用，修改领取按钮不清除答题方式，�
   await expect(dialog.getByRole('radio', { name: '本地算术' })).toBeChecked()
   await dialog.locator('#task-packet_bot').fill('@test_packet_bot')
   await dialog.getByRole('radio', { name: 'AI 文字和图片题' }).check()
-  await dialog.getByLabel('领取按钮文字 *').fill('抢一个')
+  await dialog.getByLabel('领取按钮文字 *', { exact: true }).fill('抢一个')
   await expect(dialog.getByText('quiz.example.invalid', { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: '预览任务摘要' }).click()
   await expect(dialog.getByText(/第三方 AI 将收到/)).toContainText('题图')

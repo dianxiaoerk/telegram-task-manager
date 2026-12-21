@@ -246,6 +246,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
                             value: '',
                             maxValue: undefined,
                             packet: undefined,
+                            activity: undefined,
                           }
                         : item,
                     ),

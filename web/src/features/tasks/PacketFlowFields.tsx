@@ -9,18 +9,19 @@ import {
   Ticket,
 } from 'lucide-react'
 import { Field, Icon } from '../../components/ui'
-import type { PacketRule, Settings } from '../../types'
+import type { ActivityKind, PacketRule, Settings } from '../../types'
 import type { EditorFields } from './TaskFields'
+import { packetFlowName } from './presets'
 import './packet-flow.css'
 
 const choices = [
-  { mode: 'direct', title: '直接领取', icon: MousePointerClick },
-  { mode: 'quiz', title: '机器人答题', icon: Bot },
-  { mode: 'mini_app', title: '小程序抽奖', icon: Ticket },
-  { mode: 'auto', title: '自动识别', icon: ScanSearch },
+  { mode: 'direct', icon: MousePointerClick },
+  { mode: 'quiz', icon: Bot },
+  { mode: 'mini_app', icon: Ticket },
+  { mode: 'auto', icon: ScanSearch },
 ] as const
 
-const defaults = { bot: '', questions: 1, timeout: 30, join_text: '参与抽奖' }
+const defaults = { bot: '', questions: 1, timeout: 30 }
 const questionCounts = [1, 2, 3]
 
 const answerChoices = [
@@ -39,10 +40,14 @@ export function PacketFlowFields({
   errors,
   update,
   aiSettings,
-}: EditorFields & { aiSettings?: Settings['ai'] }) {
+  activity,
+}: EditorFields & { aiSettings?: Settings['ai']; activity?: ActivityKind }) {
   const group = useId()
   const step = form.steps[0]
   const packet = step.packet
+  const category = activity ?? step.activity
+  const giveaway = category === 'giveaway'
+  const defaultButton = category === 'red_packet' ? '领取红包' : '参与抽奖'
   const mode = packet?.mode ?? 'direct'
   const quiz = mode === 'quiz' || mode === 'auto'
   const miniApp = mode === 'mini_app' || mode === 'auto'
@@ -64,11 +69,11 @@ export function PacketFlowFields({
       update('steps', [direct])
       return
     }
-    const next = { ...defaults, ...packet, mode }
+    const next = { ...defaults, join_text: defaultButton, ...packet, mode }
     if (packet?.mode === 'mini_app') delete next.ai
     // Hidden fields are still validated. Keep usable values when switching back.
     if (mode === 'quiz' && (!next.join_text.trim() || [...next.join_text.trim()].length > 120))
-      next.join_text = defaults.join_text
+      next.join_text = defaultButton
     if (mode === 'mini_app' && !questionCounts.includes(next.questions))
       next.questions = defaults.questions
     setPacket(next)
@@ -77,12 +82,12 @@ export function PacketFlowFields({
   return (
     <div className="packet-flow">
       <fieldset>
-        <legend>领取方式</legend>
+        <legend>{giveaway ? '参与方式' : '领取方式'}</legend>
         <div className="packet-flow-options">
           {choices.map((choice) => (
             <label key={choice.mode}>
               <Icon icon={choice.icon} />
-              {choice.title}
+              {packetFlowName(choice.mode, category)}
               <input
                 type="radio"
                 name={group}
@@ -96,9 +101,9 @@ export function PacketFlowFields({
       </fieldset>
       <div className="rules-explainer packet-flow-path" aria-live="polite">
         {mode === 'direct' && (
-          <p>适合点击即领的红包。群消息中只有一个同名回调按钮时，尝试点击一次。</p>
+          <p>群消息中只有一个同名回调按钮时，{giveaway ? '点击报名参与' : '尝试直接领取'}一次。</p>
         )}
-        {mode === 'auto' && <p>能直接领取时，尝试点击一次同名回调按钮。</p>}
+        {mode === 'auto' && <p>能直接{giveaway ? '参与' : '领取'}时，尝试点击一次同名回调按钮。</p>}
         {quiz && (
           <p>
             {!aiUnavailable && answerPaths[ai]}
@@ -106,12 +111,12 @@ export function PacketFlowFields({
             和有歧义的题目需手动处理。
           </p>
         )}
-        {miniApp && <p>有效的小程序入口会在工作台显示为待确认。你点击入口后可能自动参与抽奖。</p>}
+        {miniApp && <p>小程序入口会在工作台显示为待确认。打开后，以活动页面的回执为准。</p>}
       </div>
       {packet && (
         <>
           <Field
-            label="领取机器人 *"
+            label={giveaway ? '抽奖机器人 *' : '领取机器人 *'}
             htmlFor="task-packet_bot"
             error={errors.packet_bot}
             hint="可与群消息发送者不同。保存时核验机器人并固定 ID。"
@@ -170,14 +175,14 @@ export function PacketFlowFields({
             )}
             {miniApp && (
               <Field
-                label="私聊抽奖按钮文字 *"
+                label={category === 'red_packet' ? '私聊领取按钮文字 *' : '私聊抽奖按钮文字 *'}
                 htmlFor="task-packet_join_text"
                 hint="照抄机器人私聊中的按钮文字，含表情和标点。"
                 error={errors.packet_join_text}
               >
                 <input
                   required
-                  placeholder={defaults.join_text}
+                  placeholder={defaultButton}
                   value={packet.join_text}
                   onChange={(event) => setPacket({ ...packet, join_text: event.target.value })}
                 />

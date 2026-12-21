@@ -269,6 +269,18 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view['task_name'], '旧群名 · 签到')
         self.assertEqual(self.rt.gateway.calls, [])
 
+    async def test_activity_purpose_survives_saving_and_is_visible_on_a_run(self):
+        task = await self.task(name='群抽奖', kind='monitor', match={'buttons': ['抽奖']},
+                               steps=[{'type': 'click', 'text': '抽奖', 'activity': 'giveaway'}])
+        self.assertEqual(task['steps'][0]['activity'], 'giveaway')
+        response = await self.client.post('/api/demo/events', headers=self.headers,
+                                          json={'task_id': task['id'], 'buttons': ['抽奖']})
+        self.assertEqual(response.status, 200, await response.text())
+        run = (await response.json())['run']
+        self.assertEqual(run['activity'], 'giveaway')
+        detail = await self.client.get(f"/api/runs/{run['id']}")
+        self.assertEqual((await detail.json())['run']['activity'], 'giveaway')
+
     async def test_qr_owner_isolation_and_logout(self):
         response = await self.client.post('/api/accounts/qr', headers=self.headers)
         self.assertEqual(response.status, 201, await response.text())

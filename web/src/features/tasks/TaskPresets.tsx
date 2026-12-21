@@ -8,12 +8,18 @@ import {
   MousePointer2,
   Send,
   SlidersHorizontal,
+  Ticket,
   UsersRound,
 } from 'lucide-react'
 import { Icon } from '../../components/ui'
-import { presetNames, presets, type Preset } from './presets'
+import { isActivityPreset, presetNames, presets, type Preset } from './presets'
 
-export const presetIcons = { sign: CalendarCheck2, packet: Gift, reply: MessagesSquare }
+export const presetIcons = {
+  sign: CalendarCheck2,
+  packet: Gift,
+  giveaway: Ticket,
+  reply: MessagesSquare,
+}
 
 function Example({ preset }: { preset: Preset }) {
   return (
@@ -29,13 +35,13 @@ function Example({ preset }: { preset: Preset }) {
           </span>
         </>
       )}
-      {preset === 'packet' && (
+      {isActivityPreset(preset) && (
         <span className="example-packet">
           <span>
-            <Icon icon={Gift} size={19} />
-            群红包
+            <Icon icon={presetIcons[preset]} size={19} />
+            {preset === 'giveaway' ? '群抽奖' : '群红包'}
           </span>
-          <span>领取红包</span>
+          <span>{preset === 'giveaway' ? '参与抽奖' : '领取红包'}</span>
           <Icon icon={MousePointer2} size={24} />
         </span>
       )}
@@ -110,16 +116,16 @@ const questions = [
     '按群公告填写第一条指令，例如「签到」或「/checkin」。点「添加消息」为下一条设置等待秒数。点「按行导入」可以一次添加多条。同一个输入框里的换行会保留在一条消息里。',
   ],
   [
-    '红包的关键词和按钮怎么填？',
-    '例如消息是「群红包来啦」，下面的按钮写着「立即抢」，关键词就填「红包」，按钮填「立即抢」。按钮上的表情、标点也要一致。如果群里写的是「抽奖」，记得把默认的「红包」关键词换成「抽奖」。',
+    '红包和抽奖的关键词怎么填？',
+    '按活动类型选择预设，照抄群消息按钮上的完整文字。例如红包填「立即抢」，抽奖填「参与抽奖」。按钮上的表情和标点也要一致。',
   ],
   [
     '点击后跳转机器人，应该选哪一种？',
-    '普通选择题用「机器人答题」。算术题在本地计算，知识题和看图题可在「答题方式」选用 AI。进入机器人后需要打开小程序的选「小程序抽奖」。两种都有时选「自动识别」。填写私聊机器人的 @用户名，核对抽奖按钮文字。小程序需要在工作台提示中确认打开。',
+    '普通选择题用「机器人答题」。算术题在本地计算，知识题和看图题可在「答题方式」选用 AI。需要打开小程序时，选择对应的小程序方式。两种都有时选「自动识别」。填写活动机器人的 @用户名，核对私聊按钮文字。小程序需要在工作台确认打开。',
   ],
   [
     '保存后什么时候开始执行？',
-    '预设默认存为停用。你可以先核对配置或试算消息，再打开任务开关。启用后，签到按计划运行，抢红包和回复会处理之后收到的新消息和消息编辑。',
+    '预设默认存为停用。你可以先核对配置或试算消息，再打开任务开关。启用后，签到按计划运行，红包、抽奖和回复任务会处理之后收到的新消息和消息编辑。',
   ],
 ]
 

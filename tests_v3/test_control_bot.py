@@ -77,12 +77,27 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         event = self.event(raw_text='https://t.me/c/123/81', respond=AsyncMock(return_value=SimpleNamespace(id=9)))
         await self.bot.on_message(event)
         button = event.respond.await_args.kwargs['buttons'][0][0]
-        self.assertEqual(button.text, '领取／参与')
+        self.assertEqual(button.text, '领取红包')
         self.assertEqual(self.runtime.store.list_runs(), [])
         click = self.event(button.data, message_id=9)
         await self.bot.on_callback(click)
         self.assertIn('原消息已修改', click.answer.await_args.args[0])
         self.assertEqual(self.runtime.store.list_runs(), [])
+        self.assertEqual(self.gateway.calls, [])
+
+    async def test_giveaway_preview_labels_participation_separately(self):
+        saved = self.runtime.store.create_task({
+            'name': '群组抽奖', 'kind': 'monitor', 'account_id': self.task['account_id'],
+            'target': '-1000000000123', 'match': {'buttons': ['报名']},
+            'steps': [{'type': 'click', 'text': '报名', 'activity': 'giveaway'}],
+        })
+        self.assertEqual(saved['steps'][0]['activity'], 'giveaway')
+        self.gateway.read_message_sample = AsyncMock(return_value=dict(
+            text='活动公告', buttons=['报名'], sender='777', sender_username=None,
+        ))
+        event = self.event(raw_text='https://t.me/c/123/81', respond=AsyncMock(return_value=SimpleNamespace(id=13)))
+        await self.bot.on_message(event)
+        self.assertEqual(event.respond.await_args.kwargs['buttons'][0][0].text, '参与抽奖')
         self.assertEqual(self.gateway.calls, [])
 
     async def test_confirms_one_manual_run_and_rejects_replay_or_other_message(self):

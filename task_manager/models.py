@@ -24,6 +24,7 @@ TASK_FIELDS = frozenset({
 })
 TASK_KINDS = frozenset({'sign', 'monitor', 'reply'})
 STEP_TYPES = frozenset({'send', 'wait', 'click'})
+ACTIVITIES = frozenset({'red_packet', 'giveaway'})
 _ID_PATTERN = re.compile(r'-?[0-9]+', re.ASCII)
 _USERNAME_PATTERN = re.compile(r'@[A-Za-z][A-Za-z0-9_]{0,31}', re.ASCII)
 _TIME_PATTERN = re.compile(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', re.ASCII)
@@ -225,10 +226,15 @@ def validate_task(data: dict) -> dict:
         else:
             allowed = {'type', 'text'}
             if kind == 'monitor' and step_type == 'click':
-                allowed.add('packet')
+                allowed.update({'packet', 'activity'})
             _object(step, field, allowed)
             maximum = 4096 if step_type == 'send' else 120
             action = {'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum)}
+            if 'activity' in step:
+                activity = _string(step['activity'], f'{field}.activity')
+                if activity not in ACTIVITIES:
+                    _invalid(f'{field}.activity', '请选择红包或抽奖')
+                action['activity'] = activity
             if 'packet' in step:
                 if index != len(steps) - 1 or any(s['type'] != 'wait' for s in clean_steps):
                     _invalid('steps', '红包流程只允许在入口按钮前添加等待步骤')
@@ -264,6 +270,25 @@ def validate_task(data: dict) -> dict:
         'enabled': enabled, 'schedule': schedule, 'steps': clean_steps, 'match': match,
         'reply': {'text': reply_text, 'daily_limit': daily_limit, 'retract_after': retract_after},
     }
+
+
+def task_activity(task):
+    """Classify a linked activity, including configurations saved before the presets split."""
+    steps = task.get('steps', [])
+    if task.get('kind') != 'monitor' or not steps:
+        return None
+    entry = steps[-1]
+    rule = task['match']
+    if (entry['type'] != 'click' or rule['buttons'] != [entry['text']]
+            or any(step['type'] != 'wait' for step in steps[:-1])):
+        return None
+    if 'activity' in entry:
+        return entry['activity']
+    for text in (entry['text'], task['name'], *rule['include']):
+        red_packet, giveaway = '红包' in text, '抽奖' in text
+        if giveaway != red_packet:
+            return 'giveaway' if giveaway else 'red_packet'
+    return None
 
 
 def match_message(task: dict, text: str, buttons: list[str], sender: str | None = None) -> dict:
