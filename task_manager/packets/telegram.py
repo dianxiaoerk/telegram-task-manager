@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from ..models import matching_buttons
 from ..transport import GatewayRejected, GatewayUncertain
-from ..transport.submission import current_submission, is_message_id, iter_message_buttons, message_text
+from ..transport.submission import button_labels, current_submission, is_message_id, iter_message_buttons, message_text
 from .arithmetic import choose_arithmetic_option, numeric_question, numeric_reply
 from .links import parse_telegram_link
 
@@ -25,8 +25,27 @@ _DECORATION = re.compile(r'^(?:[🧧🎁✅👉🔢🎉]\ufe0f?\s*)?')
 _ACCEPTED = re.compile(r'(?:✅\ufe0f?\s*)?(?:回答正确|答题成功|验证成功|验证通过)[!！。]?')
 
 
-def receipt(text):
+_PAID = re.compile(
+    r'(?:✅\ufe0f?\s*)?答对了[!！]?\s+(?:🧧\ufe0f?\s*)?已领取\s*[+＋]\s*'
+    r'[0-9]{1,12}(?:\.[0-9]{1,8})?\s*[A-Za-z\u3400-\u9fff]{1,12}'
+    r'(?:[，,]\s*回群里查看红包消息)?[。!！]?'
+)
+_WRONG = re.compile(r'(?:❌\ufe0f?\s*)?答错了[!！。]?(?:\s+请回群里重新点「领取红包」再拿新题。?)?')
+_PROMOTION = re.compile(r'竞拍推广|正在竞拍|竞拍广告|广告推广|不再接收.{0,12}(?:推广|广告)')
+
+
+def _is_promotion(text, labels):
+    """Ignore unrelated broadcasts even when a button matches a configured action."""
+    return any(_PROMOTION.search(re.sub(r'[\s\u200b-\u200f\ufeff]+', '', part))
+               for part in (text, *labels))
+
+
+def receipt(text, *, answered=False):
     """A bot response is evidence for the operator, never proof of a payout."""
+    if answered and _PAID.fullmatch(text.strip()):
+        return '机器人已回复「答对了、已领取」，请在 Telegram 核对到账结果'
+    if answered and _WRONG.fullmatch(text.strip()):
+        raise GatewayRejected('机器人提示答错，已停止，未自动回群重领')
     if re.search(r'回答错误|答题失败|领取失败|参与失败|验证失败|答案错误', text):
         raise GatewayRejected('机器人返回失败提示，请在 Telegram 核对')
     if re.search(r'私聊.{0,12}(?:验证|答题)|(?:验证|答题).{0,12}私聊', text):
@@ -110,6 +129,7 @@ class PacketSession:
         self.pending_prompt = None
         self.interrupted = False
         self.clicked = set()
+        self.answer_started = False
         self.launch_sent = False
 
     @property
@@ -156,10 +176,18 @@ class PacketSession:
             return
         self._queue(message.id, edited, False, True)
 
-    def receive(self, message_id, edited, has_buttons, text=''):
+    def receive(self, message_id, edited, labels, text):
         if self.interrupted or message_id <= self.anchor or (self.sent_id and message_id <= self.sent_id):
             return
-        self._queue(message_id, edited, True, has_buttons or numeric_question(text) is not None)
+        # Drop broadcasts before reservation or queuing so a burst cannot
+        # displace the real question or its result in the bounded inbox.
+        if _is_promotion(text, labels):
+            return
+        # An old receipt may already be queued behind a question before
+        # we submit its answer. Gate it at arrival, not just at consumption.
+        if not self.answer_started and (_PAID.fullmatch(text.strip()) or _WRONG.fullmatch(text.strip())):
+            return
+        self._queue(message_id, edited, True, bool(labels) or numeric_question(text) is not None)
 
     def _queue(self, message_id, edited, private, reserve):
         if self.interrupted:
@@ -457,6 +485,9 @@ class PacketSession:
                 if self.last_id and (message_id < self.last_id or (message_id == self.last_id and not edited)):
                     continue
                 message = await self._private_message(message_id)
+                # Telegram may have edited the message since the update.
+                if _is_promotion(message_text(message), button_labels(message)):
+                    continue
                 self.reply_targets.add(message_id)
                 if not prompt and self._revision(message) == self.last_private:
                     continue
@@ -530,7 +561,7 @@ class PacketSession:
             text = message_text(message)
             if receipt_only:
                 # A completed claim must not consume a new quiz in the same chat.
-                if outcome := receipt(text):
+                if outcome := receipt(text, answered=questions > 0):
                     return outcome
                 continue
             labels = self._answer_labels(message, private)
@@ -549,7 +580,7 @@ class PacketSession:
                     if private:
                         self.resume_instruction = (message_id, text)
                     return Entry('resume', '', message_id)
-                if outcome := receipt(text):
+                if outcome := receipt(text, answered=questions > 0):
                     return outcome
                 if not labels and _ACCEPTED.fullmatch(text.strip()):
                     # This can be a transient edit before a new claim keyboard.
@@ -601,6 +632,8 @@ class PacketSession:
             if not await self._same_source(self.original):
                 raise GatewayRejected('原群领取入口已改变，请手动核对')
             message = await self._private_message(entry.message_id)
+            if _is_promotion(message_text(message), button_labels(message)):
+                raise GatewayRejected('私聊已变为推广消息，未提交操作')
             self.last_private = self._revision(message)
         elif entry.is_answer:
             message = await self._group_message(entry.message_id)
@@ -626,6 +659,7 @@ class PacketSession:
     async def reply(self, entry):
         await self.recheck(entry)
         self.clicked.add((entry.private, entry.message_id, entry.data))
+        self.answer_started = True
         result = await self.gateway._rpc(lambda: self.client.send_message(
             self.bot if entry.private else self.source, entry.label,
             reply_to=entry.message_id, parse_mode=None, link_preview=False))
@@ -668,6 +702,8 @@ class PacketSession:
             self.clicked.add(key)
         elif entry.kind != 'direct':
             self.listen()
+        if entry.is_answer:
+            self.answer_started = True
         result = await self.gateway._rpc(lambda: self.client(request))
         if result is None:
             raise GatewayUncertain('点击响应不确定')

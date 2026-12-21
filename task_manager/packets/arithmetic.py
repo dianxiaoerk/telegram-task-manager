@@ -30,6 +30,10 @@ _PICK = re.compile(
     r'(?:「(?P<quote>[0-9]{1,3})」|【(?P<bracket>[0-9]{1,3})】|(?P<plain>[0-9]{1,3}))'
     r'(?:按钮)?(?:,?(?:即可)?(?:完成验证|领取红包|参与抽奖))?[!。]?(?:[👇✅]\ufe0f?)?'
 )
+# This bot supplies the options separately from the instructions. Only the
+# complete known wrapper may surround the calculation, never arbitrary prose.
+_PACKET_PREFIX = re.compile(r'🧠\ufe0f?答题领取?红包❓\ufe0f?')
+_PACKET_SUFFIX = re.compile(r'=\?答对才能领取;答错要回群里重新点「领取红包」再拿新题。?')
 _PREFIX = re.compile(
     r'(?:[🧧🎁🧮🔢✏❓]\ufe0f?)?'
     rf'(?:(?:【(?:{_TITLE})】|{_TITLE})[:!,。]?)?'
@@ -61,7 +65,11 @@ def _expression(text: str) -> str:
     # Preserve whitespace inside the expression: "1 2" must never become "12".
     prefix = re.sub(r'[ \t\r\n]+', '', text[:match.start()])
     suffix = re.sub(r'[ \t\r\n]+', '', text[match.end():])
-    if len(expression) > 80 or not _PREFIX.fullmatch(prefix) or not _SUFFIX.fullmatch(suffix):
+    if len(expression) > 80:
+        raise ValueError
+    if _PACKET_PREFIX.fullmatch(prefix) and _PACKET_SUFFIX.fullmatch(suffix):
+        return expression
+    if not _PREFIX.fullmatch(prefix) or not _SUFFIX.fullmatch(suffix):
         raise ValueError
     return expression
 
@@ -168,7 +176,11 @@ def choose_arithmetic_option(text: str, labels: list[str]) -> str | None:
 def numeric_reply(text: str) -> str | None:
     """Only a complete ordinary expression with an exact short decimal answer."""
     value = numeric_question(text)
-    if value is None or re.search(r'选择|点击|选项', _normalize(text)):
+    # A button-only prompt may arrive before its keyboard edit.
+    if value is None:
+        return None
+    normalized = re.sub(r'[ \t\r\n]+', '', _normalize(text))
+    if _PACKET_PREFIX.match(normalized) or re.search(r'选择|点击|选项', normalized):
         return None
     # Never round a repeating fraction or send a free-form model response.
     scaled = value * 1_000_000

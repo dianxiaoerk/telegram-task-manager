@@ -629,7 +629,7 @@ class TelethonGateway(Gateway):
                     payload['reply_to_message_id'] = reply_to
                 session = connection.packet_inboxes.get(target)
                 if session is not None and sender == target and getattr(message, 'out', None) is False:
-                    session.receive(message_id, _edited, bool(payload['buttons']), payload['text'])
+                    session.receive(message_id, _edited, payload['buttons'], payload['text'])
                 for flow in tuple(connection.packet_inboxes.values()):
                     if target == flow.target:
                         flow.receive_group(message, _edited)

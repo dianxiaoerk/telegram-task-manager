@@ -327,3 +327,177 @@ class PrivateBotTests(unittest.IsolatedAsyncioTestCase):
             await self.trigger('auto', private_only=True)
             await self.settled('submitted')
         self.assertEqual(self.clicks(), [(int(GROUP_ID), 81, b'claim'), (BOT_ID, 502, b'correct')])
+
+
+# Redacted examples of a single bot's activity messages and concurrent broadcasts.
+PACKET_PROMPT = '🧠 答题领红包\n\n❓ 62 + 56 = ?\n\n答对才能领取；答错要回群里重新点「领取红包」再拿新题。'
+PACKET_PAID = '✅ 答对了\n\n🧧 已领取 +14 香蕉币，回群里查看红包消息。'
+AUCTION_PROMO = '🔨 竞拍推广 🔨\n\n📢 群组【某测试群】正在竞拍，快来参与！'
+PACKET_CHOICES = (button('109', b'a'), button('112', b'b'), button('127', b'c'), button('118', b'd'))
+
+
+def auction(mid, *, callback=False):
+    visit = (button('🚀 前往参与', b'visit') if callback else
+             types.KeyboardButtonUrl('🚀 前往参与', 'https://example.invalid/auction'))
+    msg = message(mid, text=AUCTION_PROMO)
+    msg.reply_markup = types.ReplyInlineMarkup([
+        types.KeyboardButtonRow([visit]),
+        types.KeyboardButtonRow([button('🔕 不再接收竞拍推广', b'unsubscribe')]),
+    ])
+    return msg
+
+
+class PacketReceiptTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = wire.PacketFlowTests.asyncSetUp
+    draft = wire.PacketFlowTests.draft
+    trigger = wire.PacketFlowTests.trigger
+    settled = wire.PacketFlowTests.settled
+    clicks = PrivateBotTests.clicks
+
+    async def run_sample(self, mode, *, before=(), after=(), prompt=PACKET_PROMPT, paid=PACKET_PAID,
+                         join_text=LABEL, edited=False):
+        self.client.source = message(81, ENTRY, group=True, sender=PUBLISHER)
+        async def respond(request):
+            if len(self.client.requests) == 1:
+                for update in before:
+                    await self.client.deliver(update)
+                await self.client.deliver(message(550, *PACKET_CHOICES, text=prompt))
+            elif request.msg_id == 550:
+                # Duplicate question text still contains the conditional instruction.
+                await self.client.deliver(message(550, *PACKET_CHOICES, text=prompt), edited=True)
+                for update in after:
+                    await self.client.deliver(update)
+                await self.client.deliver(message(550 if edited else 600, text=paid), edited=edited)
+        self.client.on_click = respond
+        await self.trigger(mode, private_only=True, timeout=300, join_text=join_text)
+        # settled has a two-second wall-clock deadline, even for a 300 second task.
+        run = await self.settled('submitted')
+        self.assertIn('已领取', run['reason'])
+        self.assertEqual(self.clicks(), [(int(GROUP_ID), 81, b'claim'), (BOT_ID, 550, b'd')])
+        self.assertFalse(self.client.sends)
+        self.assertFalse(self.gateway._lease('tg_123').packet_inboxes)
+        self.assertEqual([(a['type'], a['message_id']) for a in self.store.list_actions(self.run_id)],
+                         [('click', 81), ('click', 550)])
+        detail = await (await self.http.get(self.path)).text()
+        for private in ('62 + 56', '+14', '香蕉币', '竞拍推广', 'unsubscribe'):
+            self.assertNotIn(private, detail)
+        await self.client.deliver(message(601, button('立即领取', b'again'), text='验证通过'))
+        self.assertEqual(len(self.client.requests), 2)
+
+    async def test_exact_prompt_and_payout_finish_without_another_group_click(self):
+        await self.run_sample('quiz')
+
+    async def test_quiz_ignores_two_row_auction_before_and_after_answer(self):
+        await self.run_sample('quiz', before=[auction(501)], after=[auction(551, callback=True)])
+
+    async def test_auto_ignores_promotion_even_if_visit_is_configured_as_join(self):
+        await self.run_sample('auto', before=[auction(501, callback=True)], after=[auction(551)],
+                              join_text='🚀 前往参与')
+
+    async def test_after_answer_promotion_is_not_a_second_question_or_receipt(self):
+        await self.run_sample('auto', prompt='62 + 56 = ?', after=[auction(551)])
+
+    async def test_paid_message_ends_existing_arithmetic_flow_without_waiting_for_timeout(self):
+        await self.run_sample('quiz', prompt='62 + 56 = ?')
+
+    async def test_promotion_burst_does_not_exhaust_private_inbox_or_prevent_edited_payout(self):
+        await self.run_sample('auto', before=[auction(mid) for mid in range(501, 530)], edited=True)
+
+    async def test_stale_answer_receipt_cannot_end_a_new_question_before_answering(self):
+        await self.run_sample('quiz', before=[message(501, text=PACKET_PAID)])
+
+    async def test_ad_with_familiar_control_labels_cannot_begin_finish_or_stop_the_quiz(self):
+        before = message(501, button('开始验证', b'other'), text=AUCTION_PROMO)
+        after = message(551, button('立即领取', b'other'), text=AUCTION_PROMO + '\n参与成功')
+        await self.run_sample('auto', before=[before], after=[after])
+
+    async def test_no_text_reply_when_question_keyboard_arrives_in_a_later_edit(self):
+        self.client.source = message(81, ENTRY, group=True, sender=PUBLISHER)
+        async def respond(request):
+            if request.msg_id == 81:
+                await self.client.deliver(message(550, text=PACKET_PROMPT))
+            else:
+                await self.client.deliver(message(600, text=PACKET_PAID))
+        self.client.on_click = respond
+        await self.trigger('quiz', private_only=True)
+        async with asyncio.timeout(1):
+            while 550 not in self.client.reads:
+                await asyncio.sleep(.005)
+        await self.client.deliver(message(550, *PACKET_CHOICES, text=PACKET_PROMPT), edited=True)
+        await self.settled('submitted')
+        self.assertFalse(self.client.sends)
+        self.assertEqual(self.clicks(), [(int(GROUP_ID), 81, b'claim'), (BOT_ID, 550, b'd')])
+
+    async def test_quiz_trial_accepts_only_complete_prompt_and_unique_option(self):
+        labels = ['109', '112', '127', '118']
+        for text, choices, expected in [
+            (PACKET_PROMPT, labels, '118'),
+            (PACKET_PROMPT.replace('62 + 56', '（４３－７）×３＋１'), labels, '109'),
+            (PACKET_PROMPT, [], None),
+            (PACKET_PROMPT, [*labels, '１１８'], None),
+            (PACKET_PROMPT + '\n请转发给好友', labels, None),
+            (PACKET_PROMPT.replace('62 + 56', '62 + 56 = ?\n4 + 5'), labels, None),
+            (PACKET_PROMPT.replace('答题领红包', '人机验证'), labels, None),
+            (PACKET_PAID, labels, None),
+            (AUCTION_PROMO, ['🚀 前往参与', '🔕 不再接收竞拍推广'], None),
+        ]:
+            with self.subTest(text=text, choices=choices):
+                response = await self.http.post('/api/tasks/simulate-quiz', headers=self.headers,
+                                                json=dict(text=text, buttons=choices))
+                self.assertEqual(await response.json(), dict(selected_button=expected, reply_text=None))
+
+    async def test_auction_keyboard_alone_cannot_claim_join_or_reenter_edited_flow(self):
+        before = auction(501, callback=True)
+        before.message = '📢 群组【某测试群】快来参与！'
+        await self.run_sample('auto', before=[before], join_text='🚀 前往参与')
+
+    async def test_notice_edited_into_promotion_is_filtered_again_on_readback(self):
+        def change(mid):
+            if mid == 501:
+                self.client.private[mid] = auction(mid, callback=True)
+        self.client.on_read = change
+        await self.run_sample('auto', before=[message(501, text='欢迎参与活动')], join_text='🚀 前往参与')
+
+    async def test_explicit_wrong_answer_is_not_a_retry_instruction(self):
+        self.client.source = message(81, ENTRY, group=True, sender=PUBLISHER)
+        async def respond(request):
+            if len(self.client.requests) == 1:
+                await self.client.deliver(message(550, *PACKET_CHOICES, text=PACKET_PROMPT))
+            else:
+                await self.client.deliver(message(600, text='❌ 答错了\n\n请回群里重新点「领取红包」再拿新题。'))
+        self.client.on_click = respond
+        await self.trigger('quiz', private_only=True)
+        run = await self.settled('failed')
+        self.assertIn('答错', run['reason'])
+        self.assertEqual(self.clicks(), [(int(GROUP_ID), 81, b'claim'), (BOT_ID, 550, b'd')])
+
+    async def test_old_payout_queued_behind_question_is_not_this_answers_receipt(self):
+        self.client.source = message(81, ENTRY, group=True, sender=PUBLISHER)
+        async def respond(request):
+            if request.msg_id == 81:
+                await self.client.deliver(message(550, *PACKET_CHOICES, text=PACKET_PROMPT))
+                # This unrelated notice is queued before the answer RPC even starts.
+                await self.client.deliver(message(551, text=PACKET_PAID))
+            else:
+                await self.client.deliver(message(552, text='❌ 答错了', reply=550))
+        self.client.on_click = respond
+        await self.trigger('auto', private_only=True)
+        run = await self.settled('failed')
+        self.assertIn('答错', run['reason'])
+        self.assertEqual(self.clicks(), [(int(GROUP_ID), 81, b'claim'), (BOT_ID, 550, b'd')])
+
+    async def test_same_bot_ad_swapped_in_during_last_recheck_cannot_be_clicked(self):
+        self.client.source = message(81, ENTRY, group=True, sender=PUBLISHER)
+        async def respond(request):
+            if request.msg_id == 81:
+                await self.client.deliver(message(550, button('🚀 前往参与', b'visit'), text='欢迎参与活动'))
+            else:
+                await self.client.deliver(message(551, text='参与成功'))
+        def change(mid):
+            if self.client.reads.count(mid) == 2:
+                self.client.private[mid] = auction(mid, callback=True)
+        self.client.on_click = respond
+        self.client.on_read = change
+        await self.trigger('auto', private_only=True, join_text='🚀 前往参与')
+        await self.settled('failed')
+        self.assertEqual(self.clicks(), [(int(GROUP_ID), 81, b'claim')])

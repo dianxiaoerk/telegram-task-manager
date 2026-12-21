@@ -38,7 +38,7 @@ class DemoPacketSession(PacketSession):
         mid = self.message.id if edit else self.gateway._allocate_message_id()
         buttons = [SimpleNamespace(text=label, data=label.encode()) for label in quiz['buttons']]
         self.message = SimpleNamespace(id=mid, message=quiz['text'], buttons=[buttons])
-        self.receive(mid, edit, bool(buttons), self.message.message)
+        self.receive(mid, edit, quiz['buttons'], self.message.message)
 
     def button_entry(self, message, label, *, private=False):
         require_ordinary_activity(label)
@@ -87,6 +87,8 @@ class DemoPacketSession(PacketSession):
         return self._result(entry, entry.message_id)
 
     def _result(self, entry, mid):
+        if entry.is_answer:
+            self.answer_started = True
         if entry.is_answer and self.route == 'callback_dm':
             self._deliver(dict(text='验证通过', buttons=[self.rule['join_text']]), edit=True)
             return mid, None

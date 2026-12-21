@@ -105,7 +105,7 @@ class PacketFlows:
                     source, entry = entry, chat.linked_entry(url, entry)
                     index += 1
                     continue
-                if outcome := receipt(text):
+                if outcome := receipt(text, answered=questions > 0):
                     return outcome
                 if entry.kind == 'direct':
                     return '已提交直接操作，无法核实来源机器人，请到原对话核对'
