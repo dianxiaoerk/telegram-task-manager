@@ -30,7 +30,7 @@ const answerChoices = [
   { value: 'vision', title: 'AI 文字和图片题', icon: Image },
 ] as const
 const answerPaths = {
-  off: '在机器人私聊中尝试回答 1–3 道普通算术题。',
+  off: '群内或私聊的普通算术题会在本地计算，点击唯一答案或按题意回复数字。',
   text: '尝试回答机器人私聊中的普通文字题。算术优先在本地计算。',
   vision: '尝试回答机器人私聊中的普通文字题和图片题。算术优先在本地计算。',
 }
@@ -101,9 +101,14 @@ export function PacketFlowFields({
       </fieldset>
       <div className="rules-explainer packet-flow-path" aria-live="polite">
         {mode === 'direct' && (
-          <p>群消息中只有一个同名回调按钮时，{giveaway ? '点击报名参与' : '尝试直接领取'}一次。</p>
+          <p>
+            点击唯一回调按钮。可跟进来源机器人的启动链接及群内或私聊数字题，最多等待 15 秒，处理 1
+            题。验证码和人机验证需手动处理。
+          </p>
         )}
-        {mode === 'auto' && <p>能直接{giveaway ? '参与' : '领取'}时，尝试点击一次同名回调按钮。</p>}
+        {mode === 'auto' && (
+          <p>能直接{giveaway ? '参与' : '领取'}时，点击唯一回调按钮，并跟进关联的数字题。</p>
+        )}
         {quiz && (
           <p>
             {!aiUnavailable && answerPaths[ai]}

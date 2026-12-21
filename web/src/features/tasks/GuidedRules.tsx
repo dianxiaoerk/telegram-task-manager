@@ -1,5 +1,11 @@
 import { Button, Field } from '../../components/ui'
-import { type EditorFields, ReplyFields, ScheduleFields } from './TaskFields'
+import {
+  ButtonMode,
+  DelayFields,
+  type EditorFields,
+  ReplyFields,
+  ScheduleFields,
+} from './TaskFields'
 import { activityDefaults, isActivityPreset, packetButton, type Preset } from './presets'
 import { SignSequence } from './SignSequence'
 import { PacketFlowFields } from './PacketFlowFields'
@@ -31,6 +37,7 @@ export function PacketFields({ activity, ...fields }: EditorFields & { activity?
   return (
     <>
       <PacketFlowFields {...fields} activity={category} aiSettings={settings?.ai} />
+      <DelayFields {...fields} index={0} />
       <Field
         label={giveaway ? '抽奖关键词' : '红包关键词'}
         htmlFor="task-include"
@@ -44,11 +51,16 @@ export function PacketFields({ activity, ...fields }: EditorFields & { activity?
           onChange={(event) => update('include', event.target.value)}
         />
       </Field>
+      <ButtonMode {...fields} />
       <Field
         label={giveaway ? '参与按钮文字 *' : '领取按钮文字 *'}
         htmlFor="task-step-0"
         error={errors['step-0'] || errors.buttons}
-        hint="按原样填入一个按钮上的全部文字，包括表情和标点。匹配和点击都会用这段文字。"
+        hint={
+          form.button_mode === 'contains'
+            ? '填写按钮中稳定且能区分其他操作的文字。'
+            : '填写完整文字，包括表情和标点。'
+        }
       >
         <input
           value={form.buttons}

@@ -22,9 +22,16 @@ const conflictFields: Record<string, string[]> = {
   '执行步骤': ['steps'],
   '正文包含': ['match.include'],
   '正文排除': ['match.exclude'],
+  '按钮匹配方式': ['match.button_mode'],
   '按钮文字': ['match.buttons'],
   '指定发送者': ['match.sender'],
-  '消息匹配': ['match.include', 'match.exclude', 'match.buttons', 'match.sender'],
+  '消息匹配': [
+    'match.include',
+    'match.exclude',
+    'match.buttons',
+    'match.button_mode',
+    'match.sender',
+  ],
   '回复内容': ['reply.text'],
   '每日回复上限': ['reply.daily_limit'],
   '自动撤回': ['reply.retract_after'],
@@ -79,6 +86,7 @@ export function mergeTaskForms(base: TaskForm, local: TaskForm, latest: TaskForm
   merge('steps', '执行步骤', (d) => d.steps)
   merge('include', '正文包含', (d) => d.match.include)
   merge('exclude', '正文排除', (d) => d.match.exclude)
+  merge('button_mode', '按钮匹配方式', (d) => d.match.button_mode)
   merge('buttons', '按钮文字', (d) => d.match.buttons)
   merge('sender', '指定发送者', (d) => d.match.sender)
   merge('reply_text', '回复内容', (d) => d.reply.text)
@@ -120,6 +128,7 @@ export function mergeTaskForms(base: TaskForm, local: TaskForm, latest: TaskForm
         form.include = local.include
         form.exclude = local.exclude
         form.buttons = local.buttons
+        form.button_mode = local.button_mode
         form.sender = local.sender
       }
     }
@@ -134,7 +143,7 @@ export function activeTaskConflicts(conflicts: string[], baseline: TaskForm, cur
   for (const field of ['name', 'kind', 'account_id', 'target', 'enabled', 'steps'] as const) {
     if (!same(before[field], after[field])) changed.add(field)
   }
-  for (const field of ['include', 'exclude', 'buttons', 'sender'] as const) {
+  for (const field of ['include', 'exclude', 'buttons', 'button_mode', 'sender'] as const) {
     if (!same(before.match[field], after.match[field])) changed.add(`match.${field}`)
   }
   for (const field of ['text', 'daily_limit', 'retract_after'] as const) {

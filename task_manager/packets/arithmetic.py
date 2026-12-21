@@ -9,6 +9,7 @@ from fractions import Fraction
 _FORMS = {
     **{code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)},
     **str.maketrans('　\u00a0×÷−➕➖✖➗', '  */-+-*/'),
+    **str.maketrans('驗證減點擊輸發復', '验证减点击输发复'),
     **str.maketrans('請計問題紅領選擇確於幾數術結對並從項動', '请计问题红领选择确于几数术结对并从项动'),
 }
 _NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)')
@@ -16,21 +17,24 @@ _MARKER = re.compile(r'(?:\([A-Za-z]\)|[A-Za-z][.):、]|[①-⑳])[ \t]*')
 _PRECEDENCE = ({'+': operator.add, '-': operator.sub}, {'*': operator.mul, '/': operator.truediv})
 
 # Only these prompts may surround the expression, including on other lines.
-# Verification, login, credential requests and arbitrary instructions have no
+# Human checks, login, credential requests and arbitrary instructions have no
 # matching production. Never skip an unknown line to find an answerable one.
 _EXPRESSION = re.compile(r'[0-9.()+*/-][0-9.()+*/ \t-]*')
-_TITLE = r'答题红包|答题领取?红包|领取红包|红包活动|(?:红包)?(?:数学题|计算题|算术题|题目|问题|答题|问答)'
-_SELECT = r'请?(?:从下方)?选择正确的?(?:答案|选项)'
+_TITLE = (r'(?:红包|抽奖)?(?:数字验证|算术验证|数学验证|验证题)|答题红包|答题领取?红包|领取红包|红包活动|'
+          r'(?:红包)?(?:数学题|计算题|算术题|题目|问题|答题|问答)')
+_SELECT = r'请?(?:从下方)?(?:选择|点击)正确的?(?:答案|选项|数字)'
+_REPLY = r'请?(?:直接)?(?:回复|输入|发送)(?:正确的?)?(?:数字|答案|结果|计算结果|数字答案)?'
+_PICK = re.compile(r'(?:数字验证[:：]?)?请?(?:点击|选择)(?:下方)?(?:数字|按钮)[:：]?([0-9]{1,3})[!。]?')
 _PREFIX = re.compile(
     r'(?:[🧧🎁🧮🔢✏❓]\ufe0f?)?'
     rf'(?:(?:【(?:{_TITLE})】|{_TITLE})[:!,。]?)?'
-    rf'(?:(?:请问|请?计算|请?回答|{_SELECT})'
+    rf'(?:(?:请问|请?计算|请?回答|{_SELECT}|{_REPLY})'
     r'(?:(?:以下|下列|下面)?的?(?:问题|题目|算式|数学题|计算题|算术题)(?:的?结果)?)?'
     rf'(?:领取红包|并{_SELECT})?[:!,。]?)?'
 )
 _SUFFIX = re.compile(
     r'(?:的?结果)?(?:=|等于|是)?(?:多少|几)?(?:[?。]|❓\ufe0f?)?'
-    rf'(?:,?(?:{_SELECT}|答对(?:即可)?领取红包)[!。]?)?'
+    rf'(?:,?(?:{_SELECT}|{_REPLY}|答对(?:即可)?领取红包)[!。]?)?'
 )
 
 
@@ -42,6 +46,9 @@ def _normalize(value: str) -> str:
 
 def _expression(text: str) -> str:
     text = _normalize(text)
+    for word, symbol in (('加上', '+'), ('减去', '-'), ('乘以', '*'), ('除以', '/'),
+                         ('加', '+'), ('减', '-'), ('乘', '*')):
+        text = text.replace(word, symbol)
     match = _EXPRESSION.search(text)
     if not match:
         raise ValueError
@@ -111,20 +118,29 @@ def _calculate(expression: str) -> Fraction:
     return result
 
 
+def numeric_question(text: str) -> Fraction | None:
+    """Recognize a bounded calculation or an explicit short digit selection."""
+    if not isinstance(text, str) or not 1 <= len(text) <= 256:
+        return None
+    try:
+        pick = _PICK.fullmatch(re.sub(r'[ \t\r\n]+', '', _normalize(text)))
+        return _number(pick[1]) if pick else _calculate(_expression(text))
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def choose_arithmetic_option(text: str, labels: list[str]) -> str | None:
     """Return one unchanged label, or None if any part needs human review.
 
-    Pass the entire prompt and all 2–20 options. Only a single arithmetic
-    expression and complete decimal labels with optional markers are accepted.
+    Pass the entire prompt and all 2–20 options. Only complete decimal labels
+    with optional markers are accepted.
     This function neither inspects nor authorizes Telegram actions.
     """
-    if not isinstance(text, str) or not 1 <= len(text) <= 256:
-        return None
-    if not isinstance(labels, list) or not 2 <= len(labels) <= 20:
+    answer = numeric_question(text)
+    if answer is None or not isinstance(labels, list) or not 2 <= len(labels) <= 20:
         return None
     chosen = None
     try:
-        answer = _calculate(_expression(text))
         for label in labels:
             if not isinstance(label, str) or not 1 <= len(label) <= 48:
                 return None
@@ -139,3 +155,17 @@ def choose_arithmetic_option(text: str, labels: list[str]) -> str | None:
     except (ValueError, ZeroDivisionError):
         return None
     return chosen
+
+
+def numeric_reply(text: str) -> str | None:
+    """Only a complete ordinary expression with an exact short decimal answer."""
+    value = numeric_question(text)
+    if value is None or re.search(r'选择|点击|选项', _normalize(text)):
+        return None
+    # Never round a repeating fraction or send a free-form model response.
+    scaled = value * 1_000_000
+    if scaled.denominator != 1:
+        return None
+    whole, fraction = divmod(abs(scaled.numerator), 1_000_000)
+    sign = '-' if value < 0 else ''
+    return f'{sign}{whole}.{fraction:06d}'.rstrip('0').rstrip('.')

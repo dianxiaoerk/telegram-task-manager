@@ -117,16 +117,35 @@ def _strings(value, field: str, *, maximum: int | None = None, item_maximum: int
 
 
 def _match(value) -> dict:
-    value = _object(value, 'match', {'include', 'exclude', 'buttons', 'sender'})
+    value = _object(value, 'match', {'include', 'exclude', 'buttons', 'sender', 'button_mode'})
+    mode = value.get('button_mode', 'exact')
+    if mode not in ('exact', 'contains'):
+        _invalid('match.button_mode', '请选择精确匹配或包含文字')
     sender = value.get('sender')
     if sender is not None:
         sender = _target(sender, 'match.sender')
-    return {
+    rule = {
         'include': _strings(value.get('include', []), 'match.include', maximum=40, item_maximum=120),
         'exclude': _strings(value.get('exclude', []), 'match.exclude', maximum=40, item_maximum=120),
         'buttons': _strings(value.get('buttons', []), 'match.buttons', maximum=40, item_maximum=120),
         'sender': sender,
     }
+
+    if mode == 'contains':
+        if len(rule['buttons']) != 1:
+            _invalid('match.buttons', '包含匹配需要一个按钮关键词')
+        rule['button_mode'] = mode
+    return rule
+
+
+def matching_buttons(buttons, rule):
+    if rule.get('button_mode') == 'contains':
+        # Retain the exact Telegram label for callback lookup and audit checks.
+        def compact(label):
+            return re.sub(r'[\s\ufe0f\u200b]+', '', label)
+        word = compact(rule['buttons'][0])
+        return [label for label in buttons if word and word in compact(label)]
+    return [label for label in buttons if label in rule['buttons']]
 
 
 def packet_rule(value, field='packet'):
@@ -226,7 +245,7 @@ def validate_task(data: dict) -> dict:
         else:
             allowed = {'type', 'text'}
             if kind == 'monitor' and step_type == 'click':
-                allowed.update({'packet', 'activity'})
+                allowed.update({'packet', 'activity', 'delay_seconds', 'delay_max_seconds'})
             _object(step, field, allowed)
             maximum = 4096 if step_type == 'send' else 120
             action = {'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum)}
@@ -235,6 +254,18 @@ def validate_task(data: dict) -> dict:
                 if activity not in ACTIVITIES:
                     _invalid(f'{field}.activity', '请选择红包或抽奖')
                 action['activity'] = activity
+            if 'delay_seconds' in step or 'delay_max_seconds' in step:
+                delay = _number(step.get('delay_seconds', 0), f'{field}.delay_seconds')
+                if delay > 300:
+                    _invalid(f'{field}.delay_seconds', '领取前延迟应为 0–300 秒')
+                action['delay_seconds'] = delay
+                upper = delay
+                if 'delay_max_seconds' in step:
+                    upper = _number(step['delay_max_seconds'], f'{field}.delay_max_seconds')
+                    if not delay <= upper <= 300:
+                        _invalid(f'{field}.delay_max_seconds', '随机上限不能小于领取前延迟，最多 300 秒')
+                    action['delay_max_seconds'] = upper
+                total_wait += upper
             if 'packet' in step:
                 if index != len(steps) - 1 or any(s['type'] != 'wait' for s in clean_steps):
                     _invalid('steps', '红包流程只允许在入口按钮前添加等待步骤')
@@ -253,8 +284,11 @@ def validate_task(data: dict) -> dict:
                 _invalid(f'steps.{index}', '按钮签到需要先发送本次指令，再查找明确关联的 Bot 回复')
 
     match = _match(data.get('match', {}))
-    if clean_steps and 'packet' in clean_steps[-1] and match['buttons'] != [clean_steps[-1]['text']]:
-        _invalid('match.buttons', '红包匹配按钮与领取入口必须为同一个完整文字')
+    if match.get('button_mode') == 'contains' or any('packet' in s for s in clean_steps):
+        if (kind != 'monitor' or clean_steps[-1]['type'] != 'click'
+                or any(s['type'] != 'wait' for s in clean_steps[:-1])
+                or match['buttons'] != [clean_steps[-1]['text']]):
+            _invalid('match.buttons', '活动匹配条件和入口动作需要使用同一个按钮关键词')
     reply = _object(data.get('reply', {}), 'reply', {'text', 'daily_limit', 'retract_after'})
     reply_text = _string(reply.get('text', ''), 'reply.text', empty=kind != 'reply', maximum=4096)
     daily_limit = _integer(reply.get('daily_limit', 1), 'reply.daily_limit', 1)
@@ -292,12 +326,7 @@ def task_activity(task):
 
 
 def match_message(task: dict, text: str, buttons: list[str], sender: str | None = None) -> dict:
-    """Match any included substring, no excluded substring, and an exact sender.
-
-    Configured button labels must identify exactly one actual button. Duplicate
-    identical buttons are ambiguous too; partial and case folded button matches
-    are never selected. Inputs and the task are left unchanged.
-    """
+    """Require exactly one matching button, including in contains mode."""
     if not isinstance(task, dict):
         _invalid('task', '必须是任务对象')
     text = _string(text, 'text', empty=True)
@@ -312,9 +341,10 @@ def match_message(task: dict, text: str, buttons: list[str], sender: str | None 
         reasons.append('正文包含排除关键词')
     if rule['sender'] is not None and (sender is None or rule['sender'].casefold() != sender.casefold()):
         reasons.append('发送者不匹配')
-    candidates = [button for button in buttons if button in rule['buttons']]
+    candidates = matching_buttons(buttons, rule)
     if rule['buttons'] and len(candidates) != 1:
-        reasons.append('没有精确匹配的按钮' if not candidates else '匹配按钮不唯一')
+        missing = '没有包含指定文字的按钮' if rule.get('button_mode') else '没有精确匹配的按钮'
+        reasons.append(missing if not candidates else '匹配按钮不唯一')
     matched = not reasons
     return {
         'matched': matched, 'reasons': reasons if reasons else ['消息满足匹配条件'],

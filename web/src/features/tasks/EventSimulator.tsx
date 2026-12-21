@@ -9,8 +9,8 @@ import {
   useLinkedMessage,
   useMessageSample,
 } from './MessageSample'
-import { packetOf } from './presets'
-import { QuizTrial } from './QuizTrial'
+import { isPacketTask, packetOf } from './presets'
+import { QuizTrial, type DemoQuiz } from './QuizTrial'
 import { navigate, useMutation } from '../../lib/hooks'
 import type { MatchResult, Run, Task } from '../../types'
 import { Button, Dialog, ErrorNotice, Field, Notice } from '../../components/ui'
@@ -26,6 +26,7 @@ export function EventSimulator({
   const { session } = useWorkbench()
   const sample = useMessageSample()
   const { result, setResult } = sample
+  const [quiz, setQuiz] = useState<DemoQuiz>()
   const [messageId, setMessageId] = useState('')
   const [eventResult, setEventResult] = useState<{ matched: boolean; run?: Run }>()
   const [invalid, setInvalid] = useState('')
@@ -75,6 +76,7 @@ export function EventSimulator({
           body: {
             task_id: task.id,
             ...sample.message,
+            ...(quiz ? { quiz } : {}),
             ...(messageId.trim() ? { message_id: Number(messageId) } : {}),
           },
           signal,
@@ -104,7 +106,7 @@ export function EventSimulator({
         <div className="dialog-body">
           <Notice>
             试算仅检查已保存的匹配规则。
-            {demo && !packet
+            {demo
               ? '投递虚拟消息会在演示客户端中触发任务，不会访问真实 Telegram。'
               : '试算不会发送真实消息。'}
           </Notice>
@@ -132,7 +134,7 @@ export function EventSimulator({
                   : undefined
               }
             />
-            {demo && !packet && (
+            {demo && (
               <Field
                 label="虚拟消息 ID（可选）"
                 htmlFor="sim-message-id"
@@ -156,7 +158,27 @@ export function EventSimulator({
             )}
           </fieldset>
           {result && <SampleResult result={result} />}
-          {packet && packet.mode !== 'mini_app' && <QuizTrial />}
+          {isPacketTask(task) && packet?.mode !== 'mini_app' && (
+            <>
+              {demo && (
+                <p className="field-hint">
+                  {packet
+                    ? '投递时模拟启动机器人并回答下方题目。'
+                    : '编辑下方题目后投递，可模拟直接领取后的数字验证。'}
+                </p>
+              )}
+              <QuizTrial
+                onChange={
+                  demo
+                    ? (sample) => {
+                        setQuiz(sample)
+                        reset()
+                      }
+                    : undefined
+                }
+              />
+            </>
+          )}
           {eventResult && (
             <Notice tone={eventResult.matched ? 'success' : 'warning'}>
               <p>
@@ -183,7 +205,7 @@ export function EventSimulator({
           <Button type="submit" icon={FlaskConical} busy={mutation.busy} disabled={!message}>
             只试算匹配
           </Button>
-          {demo && !packet && (
+          {demo && (
             <Button
               variant="primary"
               icon={Send}

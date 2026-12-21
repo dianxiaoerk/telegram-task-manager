@@ -11,6 +11,8 @@ import { isActivityPreset, presetForm, type Preset } from './presets'
 function fieldKey(key: string) {
   const packet = /^steps[.]\d+[.]packet[.](\w+)/.exec(key)
   if (packet) return 'packet_' + packet[1]
+  const delay = /^steps[.](\d+)[.]delay_(max_)?seconds/.exec(key)
+  if (delay) return `step-${delay[1]}-${delay[2] ? 'max' : 'delay'}`
   const step = /^steps[.](\d+)/.exec(key)
   if (step) return `step-${step[1]}`
   if (key.startsWith('match.')) return key.split('.')[1]
@@ -142,7 +144,7 @@ export function useTaskEditor(
     if (preset === 'reply' && !choosing && !form.include.trim())
       invalid.include = '请填写至少一个需要回复的关键词。'
     if (isActivityPreset(preset) && !choosing && !form.steps[0].value.trim())
-      invalid['step-0'] = '请填写群消息上对应的完整按钮文字。'
+      invalid['step-0'] = '请填写群消息上对应的按钮文字。'
     setErrors(invalid)
     if (Object.keys(invalid).length) return
     mutation.clearError()

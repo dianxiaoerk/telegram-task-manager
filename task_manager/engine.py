@@ -11,7 +11,7 @@ from .execution.actions import ActionExecutor, ActionStopped
 from .execution.dispatch import RunQueue
 from .execution.events import event_key, matches, refresh_pending
 from .execution.retractions import retract_due
-from .models import DomainError
+from .models import DomainError, task_activity
 from .packets.mini_apps import MiniApps
 from .packets.workflow import PacketFlows
 from .store import TERMINAL
@@ -107,10 +107,19 @@ class Engine:
                     return
                 steps = [{'type': 'send', 'text': task['reply']['text']}]
             last_sent = None
-            for index, step in enumerate(steps):
+            packet_flow = task_activity(task) or task['match'].get('button_mode') == 'contains'
+            index = 0
+            for step in steps:
+                if step.get('delay_max_seconds', step.get('delay_seconds', 0)):
+                    delay = {'seconds': step.get('delay_seconds', 0)}
+                    if 'delay_max_seconds' in step:
+                        delay['max_seconds'] = step['delay_max_seconds']
+                    await self._wait(run_id, index, delay, activity=True)
+                    guard()
+                    index += 1
                 if step['type'] == 'wait':
                     await self._wait(run_id, index, step)
-                elif 'packet' in step:
+                elif 'packet' in step or (step['type'] == 'click' and packet_flow):
                     reason = await self._packets.execute(pending, index, step, guard)
                     if reason is not None:
                         self.store.set_run_status(run_id, 'submitted', reason)
@@ -120,6 +129,7 @@ class Engine:
                         step = {'type': 'send', 'text': random.choice(step['choices'])}
                     last_sent = await self._actions.submit(pending, index, step, last_sent, guard)
                 guard()
+                index += 1
             self.store.set_run_status(run_id, 'submitted', '动作已提交，等待可关联回执')
         except ActionStopped as error:
             self._best_effort_status(run_id, error.status, error.reason)
@@ -131,20 +141,21 @@ class Engine:
             log.error('Execution stopped: %s', type(error).__name__)
             self._best_effort_status(run_id, 'failed', '执行状态无法保存，已停止后续动作')
 
-    async def _wait(self, run_id, index, step):
+    async def _wait(self, run_id, index, step, *, activity=False):
         seconds = step['seconds']
         if 'max_seconds' in step:
             seconds = random.uniform(seconds, step['max_seconds'])
-        action = self.store.begin_action(run_id, index, 'wait')
+        description = ('领取前' if activity else '') + f'等待 {seconds:g} 秒'
+        action = self.store.begin_action(run_id, index, 'wait', reason=description)
         if not action['created']:
             raise ActionStopped('unknown', '等待步骤已有记录，已停止重复执行')
         try:
-            self.store.run_progress(run_id, f'第 {index + 1} 步，等待 {seconds:g} 秒')
+            self.store.run_progress(run_id, f'第 {index + 1} 步，{description}')
             await asyncio.sleep(seconds)
         except asyncio.CancelledError:
-            self.store.finish_action(action['id'], 'cancelled', '等待已取消')
+            self.store.finish_action(action['id'], 'cancelled', description + '，已取消')
             raise
-        self.store.finish_action(action['id'], 'succeeded', f'等待 {seconds:g} 秒')
+        self.store.finish_action(action['id'], 'succeeded', description)
 
     def _best_effort_status(self, run_id, status, reason):
         try:

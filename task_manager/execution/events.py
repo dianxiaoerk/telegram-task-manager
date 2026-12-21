@@ -20,7 +20,7 @@ def refresh_pending(entries, account_id, event):
     updates = []
     for pending in entries:
         source = pending.event
-        if (source and pending.target == key and source['message_id'] == event['message_id']
+        if (source and not pending.following and pending.target == key and source['message_id'] == event['message_id']
                 and (event.get('edited') or not source.get('edited'))):
             updated = {**source, **event}
             updates.append((pending, updated))

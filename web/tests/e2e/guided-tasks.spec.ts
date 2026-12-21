@@ -325,3 +325,52 @@ test('选择目标后切换账号须重新选群，找不到群可用公开群�
     },
   ])
 })
+
+test('动态活动按钮、随机延迟和无按钮数字验证贯通预览及执行记录', async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1050, height: 740 })
+  const { start, button, dialog, tasks } = await workspace(page)
+  await start('群组抢红包')
+  await dialog.getByRole('radio', { name: '自动识别' }).check()
+  await dialog.locator('#task-packet_bot').fill('@demo_packet_bot')
+  await dialog.getByLabel('领取前延迟（秒）').fill('0.05')
+  await dialog.getByLabel('随机上限（秒）').fill('0.1')
+  if (isMobile) await dialog.getByRole('tab', { name: '消息预览' }).click()
+  const preview = dialog.locator('.tg-preview-card')
+  await expect(preview).toContainText('命中后延迟 0.05–0.1 秒领取')
+  await expect(preview).toBeVisible()
+  expect(
+    await preview.evaluate((card) => {
+      const box = card.getBoundingClientRect()
+      const chat = card.querySelector('.tg-chat-body')!
+      return box.left >= 0 && box.right <= innerWidth && chat.scrollWidth <= chat.clientWidth
+    }),
+  ).toBe(true)
+  if (isMobile) await dialog.getByRole('tab', { name: '配置表单' }).click()
+  await button('预览任务摘要').click()
+  await expect(dialog.locator('.task-summary')).toContainText('命中后延迟 0.05–0.1 秒领取')
+  await dialog.getByText('保存后启用', { exact: true }).click()
+  await button('保存并启用').click()
+  await expect(dialog).toHaveCount(0)
+  expect((await tasks())[0]).toMatchObject({
+    match: { button_mode: 'contains' },
+    steps: [{ delay_seconds: 0.05, delay_max_seconds: 0.1, packet: { mode: 'auto' } }],
+  })
+  await page.getByRole('button', { name: '匹配试算' }).click()
+  await button('按规则填入示例').click()
+  await dialog.getByLabel('消息上的按钮').fill('详情\n🧧 领取 红包 (2/8)')
+  await button('只试算匹配').click()
+  await expect(dialog.getByText('选中按钮「🧧 领取 红包 (2/8)」')).toBeVisible()
+  await dialog.getByText('试算机器人题目').click()
+  await dialog.getByLabel('算术题正文').fill('数字验证：请计算（２加３）乘以２减３＝？请回复数字')
+  await dialog.getByLabel('选项按钮（每行一个）').fill('')
+  await button('试算答案').click()
+  await expect(dialog.getByText('会回复数字「7」')).toBeVisible()
+  await button('投递虚拟消息').click()
+  await button('查看本次执行').click()
+  const actions = page.locator('.action-timeline li')
+  await expect(actions).toHaveCount(3)
+  await expect(actions.nth(0)).toContainText(/领取前等待 0\.\d+ 秒/)
+  await expect(actions.nth(1)).toContainText('发送启动指令')
+  await expect(actions.nth(2)).toContainText('私聊回复数字')
+  await expect(actions.nth(2)).toContainText('已提交')
+})

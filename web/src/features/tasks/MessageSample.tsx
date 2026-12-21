@@ -6,7 +6,7 @@ import { asError, endpointId, request } from '../../lib/api'
 import { lines } from '../../lib/format'
 import { useMutation } from '../../lib/hooks'
 import type { MatchResult, TaskDraft } from '../../types'
-import { packetOf } from './presets'
+import { isPacketTask, packetOf } from './presets'
 import { QuizTrial } from './QuizTrial'
 
 type Rule = TaskDraft['match']
@@ -288,7 +288,7 @@ export function DraftTrial({ task }: { task: TaskDraft }) {
           {sample.result && <SampleResult result={sample.result} />}
         </div>
       </details>
-      {packet && packet.mode !== 'mini_app' && <QuizTrial />}
+      {isPacketTask(task) && packet?.mode !== 'mini_app' && <QuizTrial />}
     </>
   )
 }

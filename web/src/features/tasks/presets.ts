@@ -48,6 +48,7 @@ export function presetForm(preset: Preset, accountId: string, timezone: string):
     const activity = preset === 'giveaway' ? 'giveaway' : 'red_packet'
     const defaults = activityDefaults[activity]
     form.kind = 'monitor'
+    form.button_mode = 'contains'
     form.include = defaults.keyword
     form.exclude = defaults.exclude
     form.steps[0].activity = activity
@@ -89,7 +90,11 @@ export function activityOf(task: TaskDraft): ActivityKind | undefined {
 }
 
 export function isPacketTask(task: TaskDraft) {
-  return !!activityOf(task) || (task.kind === 'monitor' && !!packetOf(task))
+  return (
+    !!activityOf(task) ||
+    task.match.button_mode === 'contains' ||
+    (task.kind === 'monitor' && !!packetOf(task))
+  )
 }
 
 export function taskKindLabel(task: TaskDraft) {
@@ -106,4 +111,9 @@ export function packetFlowName(mode: PacketRule['mode'] | 'direct', activity?: A
 export function packetOf(task: TaskDraft) {
   const final = task.steps.at(-1)
   return final?.type === 'click' ? final.packet : undefined
+}
+
+export function delayLabel(min = 0, max?: number, activity?: ActivityKind) {
+  const range = max != null && max !== min ? `${min}–${max}` : String(min)
+  return `命中后延迟 ${range} 秒${activity === 'giveaway' ? '参与' : '领取'}`
 }

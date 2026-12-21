@@ -147,12 +147,84 @@ export function ReplyFields({ form, update, errors }: EditorFields) {
   )
 }
 
+export function ButtonMode({ form, update }: Pick<EditorFields, 'form' | 'update'>) {
+  return (
+    <Field
+      label="按钮匹配方式"
+      htmlFor="task-button_mode"
+      hint="包含匹配会忽略空格，可适配表情和人数后缀。多个按钮同时匹配时停止。"
+    >
+      <select
+        value={form.button_mode ?? 'exact'}
+        onChange={(event) =>
+          update('button_mode', event.target.value === 'contains' ? 'contains' : 'exact')
+        }
+      >
+        <option value="contains">包含文字</option>
+        <option value="exact">完全相同</option>
+      </select>
+    </Field>
+  )
+}
+
+export function DelayFields({
+  form,
+  update,
+  errors,
+  index,
+}: Pick<EditorFields, 'form' | 'update' | 'errors'> & { index: number }) {
+  const step = form.steps[index]
+  function change(key: 'delay' | 'delayMax', value: string) {
+    update(
+      'steps',
+      form.steps.map((item, at) => (at === index ? { ...item, [key]: value } : item)),
+    )
+  }
+  return (
+    <div className="form-grid activity-delay">
+      <Field
+        label="领取前延迟（秒）"
+        htmlFor={`task-step-${index}-delay`}
+        error={errors[`step-${index}-delay`]}
+        hint="0–300 秒，支持小数。0 表示立即执行。"
+      >
+        <input
+          type="number"
+          min={0}
+          max={300}
+          step="any"
+          inputMode="decimal"
+          placeholder="0"
+          value={step.delay ?? '0'}
+          onChange={(event) => change('delay', event.target.value)}
+        />
+      </Field>
+      <Field
+        label="随机上限（秒）"
+        htmlFor={`task-step-${index}-max`}
+        error={errors[`step-${index}-max`]}
+        hint="留空使用固定延迟，填写后在区间内随机等待。"
+      >
+        <input
+          type="number"
+          min={Number(step.delay || 0)}
+          max={300}
+          step="any"
+          inputMode="decimal"
+          placeholder="留空固定"
+          value={step.delayMax ?? ''}
+          onChange={(event) => change('delayMax', event.target.value)}
+        />
+      </Field>
+    </div>
+  )
+}
+
 export function MatchFields({ form, update, errors }: EditorFields) {
   return (
     <>
-      <p className="section-help">
-        包含词命中任一项即可，出现排除词就跳过。按钮按完整文字精确匹配。留空的条件不参与筛选。
-      </p>
+      <p className="section-help">包含词命中任一项即可，出现排除词就跳过。留空的条件不参与筛选。</p>
+      {form.kind === 'monitor' && <ButtonMode form={form} update={update} />}
       <div className="form-grid">
         <Field label="正文包含" htmlFor="task-include" error={errors.include} hint="每行一个关键词">
           <textarea
@@ -217,7 +289,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
         依次添加消息、等待或点击，最多 20 步。
         {form.kind === 'sign'
           ? '每个发送步骤各发一条消息，可在两条之间添加等待。随机发言会从备选消息中抽取一条。点击仅适用于私聊机器人明确回复本次指令的按钮。'
-          : '点击只作用于触发消息上文字完全相同且唯一的回调按钮。'}
+          : '点击前将复核触发消息及唯一按钮。'}
       </p>
       {errors.steps && (
         <p id="task-steps" tabIndex={-1} className="field-error" role="alert">
@@ -247,6 +319,8 @@ export function StepFields({ form, update, errors }: EditorFields) {
                             maxValue: undefined,
                             packet: undefined,
                             activity: undefined,
+                            delay: undefined,
+                            delayMax: undefined,
                           }
                         : item,
                     ),
@@ -361,6 +435,9 @@ export function StepFields({ form, update, errors }: EditorFields) {
                 }
               />
             </div>
+            {form.kind === 'monitor' && step.type === 'click' && (
+              <DelayFields form={form} update={update} errors={errors} index={index} />
+            )}
           </div>
         ))}
       </div>

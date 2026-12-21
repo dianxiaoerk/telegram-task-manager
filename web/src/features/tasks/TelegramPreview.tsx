@@ -12,10 +12,10 @@ import {
 } from 'lucide-react'
 import { Icon } from '../../components/ui'
 import { initial, lines, timezoneLabel } from '../../lib/format'
-import { normalizeTarget } from '../../lib/taskForm'
+import { normalizeTarget, toDraft } from '../../lib/taskForm'
 import type { TaskForm } from '../../lib/taskForm'
 import type { Account } from '../../types'
-import { packetFlowName } from './presets'
+import { activityOf, delayLabel, packetFlowName } from './presets'
 
 export function TelegramPreview({
   form,
@@ -29,8 +29,8 @@ export function TelegramPreview({
   const normalizedTarget = normalizeTarget(form.target)
   const chatName = targetTitle || normalizedTarget || '未选择目标对话'
   const accountLabel = account?.name || '待选账号'
-  const firstStep = form.steps[0]
-  const activity = firstStep?.activity
+  const click = form.steps.find((step) => step.type === 'click')
+  const activity = click?.activity ?? activityOf(toDraft(form))
   const packet = form.steps.at(-1)?.packet
   const includeWords = lines(form.include)
   const excludeWords = lines(form.exclude)
@@ -166,19 +166,32 @@ export function TelegramPreview({
                 )}
               </div>
 
+              {click && (activity || packet || click.delay != null || click.delayMax != null) && (
+                <div className="tg-system-pill">
+                  <Icon icon={Timer} size={12} />
+                  {delayLabel(
+                    Number(click.delay || 0),
+                    click.delayMax ? Number(click.delayMax) : undefined,
+                    activity,
+                  )}
+                </div>
+              )}
               {(buttonWords.length > 0 || form.steps.some((step) => step.type === 'click')) && (
                 <div className="tg-inline-keyboard" aria-hidden="true">
                   <div className="tg-kb-btn tg-kb-btn-hit">
                     <span>{primaryButton}</span>
                     <span className="tg-kb-hit-pill">
                       <Icon icon={MousePointerClick} size={12} />
-                      命中点击
+                      {form.button_mode === 'contains' ? '唯一包含' : '精确匹配'}
                     </span>
                   </div>
                   <div className="tg-kb-btn">查看活动说明</div>
                 </div>
               )}
 
+              {activity && !packet && (
+                <div className="tg-system-pill">来源机器人 · 数字题自动处理 1 题</div>
+              )}
               {packet && (
                 <div className="tg-bot-flow-box">
                   <div className="tg-bot-flow-head">

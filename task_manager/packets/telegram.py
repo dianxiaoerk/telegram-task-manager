@@ -4,19 +4,35 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
+from ..models import matching_buttons
 from ..transport import GatewayRejected, GatewayUncertain
 from ..transport.submission import current_submission, is_message_id, iter_message_buttons, message_text
-from .arithmetic import choose_arithmetic_option
+from .arithmetic import choose_arithmetic_option, numeric_question, numeric_reply
 from .links import parse_telegram_link
 
 
+_RESUME = re.compile(r'(?:回答正确|答题成功|验证通过)[，,！! ]*请(?:重新|再次)点击(?:领取红包|领取|参与抽奖)[。！!]?')
+
+
+def receipt(text):
+    """A bot response is evidence for the operator, never proof of a payout."""
+    if re.search(r'回答错误|答题失败|领取失败|参与失败|验证失败|答案错误', text):
+        raise GatewayRejected('机器人返回失败提示，请在 Telegram 核对')
+    if (re.search(r'领取成功|已领完|已结束|已过期|参与成功|报名成功|(?:你|您)已(?:领取|抢到|参与)', text)
+            or re.fullmatch(r'(?:已领取|已抢|已参与)[!！。]?', text.strip())):
+        return '已收到活动结果提示，请到 Telegram 核对领取或报名结果'
+    return None
+
+
 def require_ordinary_activity(text):
+    text = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', unicodedata.normalize('NFKC', text))
     if re.search(r'验证码|驗證碼|人机|人機|真人验证|真人驗證|反机器人|反機器人|安全验证|安全驗證|'
                  r'captcha|anti[\s-]?bot|verify.{0,12}human|prove.{0,12}human|'
-                 r'密码|密碼|口令验证|登录|登入|授權登錄|one.time.password|two.factor|login code',
+                 r'证明.{0,10}机器人|不是机器人|不是機器人|滑块|拼图验证|防刷|身份验证|两步验证|'
+                 r'密码|密碼|口令验证|登录|登入|登錄|授權登錄|one.?time.?password|two.?factor|login|password|otp',
                  text, re.I):
         raise GatewayRejected('身份或人机验证需要本人在 Telegram 中完成')
 
@@ -38,7 +54,7 @@ class Entry:
 
     @property
     def is_answer(self):
-        return self.kind in ('answer', 'ai_answer')
+        return self.kind in ('answer', 'ai_answer', 'reply')
 
 
 def web_origin(url):
@@ -65,8 +81,6 @@ class PacketSession:
         self.rule = rule
         self.connection = gateway._lease(account_id)
         self.client = self.connection.client
-        self.api = gateway._telethon()
-        self.types = self.api.tl.types
         self.inbox = asyncio.Queue(maxsize=16)
         self.bot_id = rule['bot']
         self.bot = None
@@ -78,16 +92,28 @@ class PacketSession:
         self.reply_targets = set()
         self.original = None
         self.claim = None
+        self.arm = None
+        self.alert = None
+        self.pending_prompt = None
         self.interrupted = False
         self.clicked = set()
         self.launch_sent = False
+
+    @property
+    def api(self):
+        return self.gateway._telethon()
+
+    @property
+    def types(self):
+        return self.api.tl.types
 
     def check(self):
         self.gateway._check_lease(self.account, self.connection)
         if self.interrupted:
             raise GatewayRejected('机器人对话已中断或消息过多，请手动核对')
 
-    def bind(self, entry, claim):
+    def bind(self, entry, claim, arm):
+        self.arm = arm
         self.original = entry
         self.claim = claim
 
@@ -97,12 +123,37 @@ class PacketSession:
             self.inbox.get_nowait()
         self.inbox.put_nowait(None)
 
-    def receive(self, message_id, edited, has_buttons):
+    def _owns_group_update(self, message):
+        if getattr(message, 'out', None) is not False or getattr(message, 'fwd_from', None):
+            return False
+        if message.id == self.source_id:
+            return self.from_bot(message)
+        # A different user can also send inline results via this bot. Only
+        # accept a new reply written directly by the verified bot.
+        return (not getattr(message, 'via_bot_id', None)
+                and str(getattr(message, 'sender_id', None)) == self.bot_id)
+
+    def receive_group(self, message, edited):
+        if not self._owns_group_update(message):
+            return
+        if message.id == self.source_id:
+            if not edited:
+                return
+        elif getattr(message, 'reply_to_msg_id', None) != self.source_id or message.id <= self.source_id:
+            return
+        self._queue(message.id, edited, False, True)
+
+    def receive(self, message_id, edited, has_buttons, text=''):
         if self.interrupted or message_id <= self.anchor or (self.sent_id and message_id <= self.sent_id):
             return
-        if has_buttons:
+        self._queue(message_id, edited, True, has_buttons or numeric_question(text) is not None)
+
+    def _queue(self, message_id, edited, private, reserve):
+        if self.interrupted:
+            return
+        if reserve:
             try:
-                if not self.claim(message_id):
+                if not self.claim(self.bot_id if private else self.target, message_id):
                     self.interrupt()
                     return
             except Exception:
@@ -111,21 +162,36 @@ class PacketSession:
         if self.inbox.full():
             self.interrupt()
             return
-        self.inbox.put_nowait((message_id, edited))
+        self.inbox.put_nowait((message_id, edited, private))
+
+    async def identify(self):
+        if self.rule['mode'] != 'direct':
+            return
+        _, peer = await self.gateway._resolve(self.account, self.target)
+        msg = await self.gateway._refresh_message(self.account, self.connection, peer, self.source_id)
+        owner = getattr(msg, 'via_bot_id', None) or getattr(msg, 'sender_id', None)
+        if is_message_id(owner) and str(owner) != self.target:
+            try:
+                self.bot_id = await self.gateway.resolve_target(self.account, str(owner), require_bot=True)
+            except GatewayRejected:
+                # A normal group callback remains possible without private authority.
+                self.bot_id = None
 
     async def prepare(self):
         """Resolve both peers before re-reading the source and choosing an action."""
+        _, self.source = await self.gateway._resolve(self.account, self.target)
+        self.check()
+        submission = current_submission.get()
+        submission.check_destination(self.account, self.target, self.gateway._peer_id(self.source))
+        submission.event_message_id(self.source_id)
+        if self.bot_id is None:
+            return
         if not self.bot_id.isascii() or not self.bot_id.isdigit():
             raise GatewayRejected('领取机器人尚未绑定，请重新保存任务')
         _, self.bot = await self.gateway._resolve(self.account, self.bot_id, full=True)
         self.check()
         if self.gateway._bot_id(self.bot) != self.bot_id:
             raise GatewayRejected('领取机器人身份已变化')
-        _, self.source = await self.gateway._resolve(self.account, self.target)
-        self.check()
-        submission = current_submission.get()
-        submission.check_destination(self.account, self.target, self.gateway._peer_id(self.source))
-        submission.event_message_id(self.source_id)
         if self.bot_id == self.target:
             raise GatewayRejected('请选择发红包的群组，领取机器人应单独填写')
         try:
@@ -142,6 +208,7 @@ class PacketSession:
         # Arm only at the first actual outgoing RPC. A bot can reply before
         # that call returns, but earlier messages cannot belong to this run.
         self.check()
+        self.arm()
         active = self.connection.packet_inboxes.get(self.bot_id)
         if active is not None and active is not self:
             raise GatewayRejected('此机器人已有正在进行的领取流程')
@@ -160,9 +227,9 @@ class PacketSession:
         for item in getattr(self.bot, 'usernames', None) or ():
             if getattr(item, 'active', False):
                 aliases.add(item.username.casefold())
-        if link.username not in aliases:
+        if self.bot is None or link.username not in aliases:
             raise GatewayRejected('链接指向的机器人与任务指定的机器人不一致')
-        if link.kind == 'mini_app' and self.rule['mode'] == 'quiz':
+        if link.kind == 'mini_app' and self.rule['mode'] in ('quiz', 'direct'):
             raise GatewayRejected('发现小程序入口，请在 Telegram 手动打开或改用小程序模式')
         return link
 
@@ -172,6 +239,7 @@ class PacketSession:
 
     def button_entry(self, message, label, *, private=False):
         require_ordinary_activity(message_text(message))
+        require_ordinary_activity(label)
         buttons = [b for b in iter_message_buttons(message) if b.text == label]
         if len(buttons) != 1:
             raise GatewayRejected('找不到唯一的活动按钮，请核对完整文字')
@@ -185,7 +253,7 @@ class PacketSession:
             checked = self.gateway._callback(message, label)
             return Entry('callback', label, message.id, private, checked.data)
         if isinstance(button, (self.types.KeyboardButtonWebView, self.types.KeyboardButtonSimpleWebView)):
-            if self.rule['mode'] == 'quiz':
+            if self.rule['mode'] in ('quiz', 'direct'):
                 raise GatewayRejected('当前流程只允许答题，遇到小程序请手动处理')
             if not private and not self.from_bot(message):
                 raise GatewayRejected('小程序按钮与指定机器人不匹配')
@@ -202,14 +270,24 @@ class PacketSession:
         message = await self.gateway._refresh_message(
             self.account, self.connection, self.source, self.source_id)
         self.check()
-        entry = self.button_entry(message, label)
+        rule = current_submission.get().task['match']
+        labels = matching_buttons([b.text for b in iter_message_buttons(message)], rule)
+        if len(labels) != 1:
+            raise GatewayRejected('找不到唯一的活动入口')
+        entry = self.button_entry(message, labels[0])
         if entry.kind == 'callback' and not self.from_bot(message):
             # A normal callback is still permitted in auto mode. Only the actual
             # button owner can link an unsolicited private message to this click.
-            if self.rule['mode'] != 'auto':
+            if self.rule['mode'] not in ('auto', 'direct'):
                 raise GatewayRejected('原消息的按钮不属于指定机器人，请核对账号或选择直接领取')
-            return Entry('direct', label, message.id, data=entry.data)
+            return Entry('direct', entry.label, message.id, data=entry.data)
         return entry
+
+    async def _same_source(self, entry):
+        latest = await self.group_entry(entry.label)
+        # group_entry already re-ran the unique match. A changed counter is
+        # harmless only when peer, type and actual callback/link are unchanged.
+        return replace(latest, label=entry.label) == entry
 
     async def _private_message(self, message_id):
         try:
@@ -296,7 +374,7 @@ class PacketSession:
                 or not is_ordinary_question(text, labels, picture=bool(photo_id))):
             raise GatewayRejected('题目或选项不符合普通活动题条件，请手动处理')
         options = self._options(message, labels)
-        if await self.group_entry(self.original.label) != self.original:
+        if not await self._same_source(self.original):
             raise GatewayRejected('原群入口已变化，未调用 AI')
         image = await self._picture(message) if photo_id else None
         current = await self._private_message(message.id)
@@ -311,68 +389,165 @@ class PacketSession:
             raise GatewayRejected('AI 未选出唯一选项，请手动处理')
         return Entry('ai_answer', answer, message.id, True, dict(options)[answer], text, options, photo_id)
 
-    async def next_private(self, provider, *, can_answer=True):
+    async def _group_message(self, mid):
+        # After submission, a valid edit may have replaced both the original
+        # text and keyboard. Revalidate the actual peer, author and reply chain.
+        message = await self.gateway._refresh_message(
+            self.account, self.connection, self.source, mid, follow_up=True)
+        self.check()
+        if not self._owns_group_update(message):
+            raise GatewayRejected('群内题目来源与活动机器人不一致')
+        if mid != self.source_id:
+            peer = getattr(getattr(message, 'reply_to', None), 'reply_to_peer_id', None)
+            if (getattr(message, 'reply_to_msg_id', None) != self.source_id
+                    or (peer is not None and self.gateway._peer_id(peer) != self.target)):
+                raise GatewayRejected('群内题目没有回复本次活动消息')
+        require_ordinary_activity(message_text(message))
+        return message
+
+    def popup(self, text, entry):
+        if _RESUME.fullmatch(text):
+            self.alert = Entry('resume', '', entry.message_id)
+        elif numeric_question(text) is not None:
+            self.alert = entry, text
+
+    async def _read_update(self):
         while True:
-            received = await self.inbox.get()
-            self.check()
-            if received is None:
-                raise GatewayRejected('机器人对话已中断或消息过多，请手动核对')
-            message_id, edited = received
-            if message_id <= self.anchor or (self.sent_id and message_id <= self.sent_id):
-                continue
-            if self.last_id and (message_id < self.last_id or (message_id == self.last_id and not edited)):
-                continue
-            message = await self._private_message(message_id)
+            prompt = None
+            if self.alert:
+                alert, self.alert = self.alert, None
+                if isinstance(alert, Entry):
+                    return alert
+                origin, prompt = alert
+                message_id, edited, private = origin.message_id, True, origin.private
+            else:
+                received = await self.inbox.get()
+                self.check()
+                if received is None:
+                    raise GatewayRejected('机器人对话已中断或消息过多，请手动核对')
+                message_id, edited, private = received
+            if self.pending_prompt and self.pending_prompt[:2] == (message_id, private):
+                prompt = self.pending_prompt[2]
+                self.pending_prompt = None
+            if private:
+                if message_id <= self.anchor or (self.sent_id and message_id <= self.sent_id):
+                    continue
+                if self.last_id and (message_id < self.last_id or (message_id == self.last_id and not edited)):
+                    continue
+                message = await self._private_message(message_id)
+            else:
+                message = await self._group_message(message_id)
             text = message_text(message)
-            if self.last_id == message_id and text == self.last_question:
+            if private and not prompt and self.last_id == message_id and text == self.last_question:
                 continue
-            labels = [b.text for b in iter_message_buttons(message)]
+            return message, private, prompt
+
+    def _answer_labels(self, message, private):
+        labels = [b.text for b in iter_message_buttons(message)]
+        if not private and message.id == self.source_id:
+            # Some bots append options to the existing claim keyboard.
+            rule = current_submission.get().task['match']
+            entries = matching_buttons(labels, rule)
+            if len(entries) == 1 and self.button_entry(message, entries[0]).data == self.original.data:
+                labels.remove(entries[0])
+        return labels
+
+    async def next_update(self, provider, *, can_answer=True):
+        while True:
+            update = await self._read_update()
+            if isinstance(update, Entry):
+                return update
+            message, private, prompt = update
+            message_id = message.id
+            text = message_text(message)
+            labels = self._answer_labels(message, private)
             media = getattr(message, 'media', None)
-            if media and (not labels or self.rule['join_text'] in labels or self.rule['mode'] == 'mini_app'):
-                raise GatewayRejected('含媒体的参与入口请到机器人私聊中核对')
-            if not labels:
-                if re.search(r'领取成功|已领|已抢|已结束|已过期|已参与|参与成功|回答正确|答题成功', text):
-                    return None
+            join = self.rule['join_text']
+            if (not private and not prompt and message_id == self.source_id and not labels
+                    and numeric_question(text) is None and any(iter_message_buttons(message))):
+                # Just a refreshed counter on the original entry.
                 continue
-            if self.rule['mode'] in ('mini_app', 'auto') and self.rule['join_text'] in labels:
-                return self.button_entry(message, self.rule['join_text'], private=True)
+            if media and (not private or not labels or join in labels or self.rule['mode'] == 'mini_app'):
+                raise GatewayRejected('图片验证或媒体入口需要本人手动处理')
+            if not prompt:
+                if _RESUME.fullmatch(text):
+                    return Entry('resume', '', message_id)
+                if outcome := receipt(text):
+                    return outcome
+                if not labels and re.fullmatch(r'(回答正确|答题成功|验证通过)[!！。]?', text):
+                    return '机器人已确认答题，请到 Telegram 核对活动结果'
+                if private and self.rule['mode'] in ('mini_app', 'auto') and join in labels:
+                    return self.button_entry(message, join, private=True)
             if self.rule['mode'] == 'mini_app':
-                raise GatewayRejected('未找到指定的参与抽奖按钮，请在机器人对话核对')
-            if not can_answer:
-                raise GatewayRejected('已达到本轮答题上限，请手动处理后续题目')
-            if not self.claim(message_id):
-                raise GatewayRejected('本条私聊已有其他任务处理，请到机器人对话核对')
-            answer = None if media else choose_arithmetic_option(text, labels)
+                if labels:
+                    raise GatewayRejected('未找到指定的参与按钮，请在机器人对话核对')
+                continue
+            question = prompt or text
+            answer = None if media else choose_arithmetic_option(question, labels)
             if answer is not None:
                 options = self._options(message, labels)
-                entry = Entry('answer', answer, message.id, True, dict(options)[answer], text, options)
-            else:
-                entry = await self._ai_answer(message, text, labels, provider)
-            if (message.id, entry.data) in self.clicked:
+                entry = Entry('answer', answer, message.id, private, dict(options)[answer], text, options)
+            elif not labels:
+                number = numeric_reply(question)
+                if number is None or (not private and not re.search(r'回复|发送', question)):
+                    if prompt:
+                        # A popup can arrive ahead of the matching keyboard edit.
+                        self.pending_prompt = (message_id, private, prompt)
+                    continue
+                entry = Entry('reply', number, message.id, private, number, text)
+            elif not private:
+                # A counter update or an unrelated group keyboard is not a quiz.
+                if prompt or numeric_question(text) is not None:
+                    raise GatewayRejected('群内数字选项没有唯一答案，请手动处理')
                 continue
+            else:
+                if not can_answer:
+                    raise GatewayRejected('已达到本轮答题上限，请手动处理后续题目')
+                entry = await self._ai_answer(message, text, labels, provider)
+            if (private, message.id, entry.data) in self.clicked:
+                continue
+            if not can_answer:
+                raise GatewayRejected('已达到本轮答题上限，请手动处理后续题目')
+            if not self.claim(self.bot_id if private else self.target, message_id):
+                raise GatewayRejected('本条消息已有其他任务处理，请手动核对')
             return entry
 
     async def recheck(self, entry):
         """No answer, link or callback may be chosen using a stale keyboard."""
         self.check()
         if entry.private:
-            if await self.group_entry(self.original.label) != self.original:
+            if not await self._same_source(self.original):
                 raise GatewayRejected('原群领取入口已改变，请手动核对')
             message = await self._private_message(entry.message_id)
-            if entry.is_answer:
-                labels = [b.text for b in iter_message_buttons(message)]
-                if (message_text(message) != entry.question or self._photo_id(message) != entry.photo_id
-                        or self._options(message, labels) != entry.options
-                        or self.gateway._callback(message, entry.label).data != entry.data):
-                    raise GatewayRejected('题目或选项已变化，未提交答案')
-                return
-            if getattr(message, 'media', None):
-                raise GatewayRejected('含媒体的私聊消息需手动核对')
-            latest = self.button_entry(message, entry.label, private=True)
+        elif entry.is_answer:
+            message = await self._group_message(entry.message_id)
         else:
-            latest = await self.group_entry(entry.label)
-        if latest != entry:
-            raise GatewayRejected('领取入口已发生变化，请手动核对')
+            if not await self._same_source(entry):
+                raise GatewayRejected('领取入口已发生变化，请手动核对')
+            return
+        if entry.is_answer:
+            labels = self._answer_labels(message, entry.private)
+            if (message_text(message) != entry.question or self._photo_id(message) != entry.photo_id
+                    or (entry.kind == 'reply' and labels)
+                    or (entry.kind != 'reply' and self._options(message, labels) != entry.options)):
+                raise GatewayRejected('题目或选项已变化，未提交答案')
+            return
+        if getattr(message, 'media', None) or self.button_entry(message, entry.label, private=True) != entry:
+            raise GatewayRejected('私聊入口已发生变化，请手动核对')
+
+    async def reply(self, entry):
+        await self.recheck(entry)
+        self.clicked.add((entry.private, entry.message_id, entry.data))
+        result = await self.gateway._rpc(lambda: self.client.send_message(
+            self.bot if entry.private else self.source, entry.label,
+            reply_to=entry.message_id, parse_mode=None, link_preview=False))
+        sent = getattr(result, 'id', None)
+        if not is_message_id(sent):
+            raise GatewayUncertain('数字回复结果不确定')
+        if entry.private:
+            self.last_id, self.last_question = entry.message_id, entry.question
+            self.reply_targets.update((entry.message_id, sent))
+        return sent, None
 
     async def start(self, entry, source):
         link = self._verified_link(entry.data)
@@ -392,8 +567,8 @@ class PacketSession:
         request = self.api.functions.messages.GetBotCallbackAnswerRequest(
             peer=self.bot if entry.private else self.source, msg_id=entry.message_id, data=entry.data)
         self.check()
-        if entry.private:
-            key = (entry.message_id, entry.data)
+        if entry.private or entry.is_answer:
+            key = (entry.private, entry.message_id, entry.data)
             if key in self.clicked:
                 raise GatewayRejected('已经处理过此选项，未重复点击')
             self.clicked.add(key)

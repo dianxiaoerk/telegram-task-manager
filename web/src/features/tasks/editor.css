@@ -94,6 +94,9 @@
   min-width: 0;
   position: sticky;
   top: 74px;
+  max-height: calc(100dvh - 186px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 /* Telegram Chat Bubble Preview */
@@ -186,6 +189,16 @@
   background-color: var(--tg-chat-bg);
   background-image: radial-gradient(circle, var(--tg-chat-pattern) 1px, transparent 1px);
   background-size: 14px 14px;
+}
+
+.tg-chat-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.activity-delay {
+  width: 100%;
 }
 
 .tg-date-pill,
@@ -299,6 +312,7 @@
   align-self: flex-start;
   width: 90%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -326,6 +340,7 @@
 }
 
 .tg-kb-hit-pill {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -807,6 +822,7 @@
 
   .editor-pane-preview {
     position: static;
+    max-height: none;
   }
 
   .editor-split.pane-form .editor-pane-preview {

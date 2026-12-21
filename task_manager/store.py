@@ -365,7 +365,7 @@ class Store:
                 prior = conn.execute(
                     'SELECT r.* FROM events e JOIN runs r ON r.id = e.run_id '
                     'WHERE e.account_id = ? AND e.target = ? AND e.message_id = ? '
-                    "AND (e.task_id = ? OR (r.kind = 'monitor' AND ? = 'monitor' AND r.target != e.target))",
+                    "AND (e.task_id = ? OR (r.kind = 'monitor' AND ? = 'monitor'))",
                     (account['id'], event_target, event_message_id, task_id, task['kind']),
                 ).fetchone()
                 if prior is not None:
@@ -525,7 +525,7 @@ class Store:
         if not account['enabled'] or account['revision'] != run['account_revision']:
             raise DomainError('account_changed', '账号已停用或修改', 409)
 
-    def begin_action(self, run_id, step_index: int, type: str) -> dict:
+    def begin_action(self, run_id, step_index: int, type: str, *, reason='') -> dict:
         step_index = _integer(step_index, 'step_index')
         type = _choice(type, 'type', STEP_TYPES)
         with self._transaction(write=True) as conn:
@@ -541,8 +541,8 @@ class Store:
             id = new_id()
             conn.execute(
                 """INSERT INTO actions (id, run_id, step_index, type, status, created_at, reason)
-                   VALUES (?, ?, ?, ?, 'sending', ?, '')""",
-                (id, run_id, step_index, type, utcnow()),
+                   VALUES (?, ?, ?, ?, 'sending', ?, ?)""",
+                (id, run_id, step_index, type, utcnow(), reason),
             )
             return dict(self._action(conn, id), created=True)
 

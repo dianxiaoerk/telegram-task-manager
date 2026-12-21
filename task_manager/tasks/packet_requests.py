@@ -40,7 +40,7 @@ async def _read(rt, task, source, message_id):
         raise DomainError('message_timeout', '读取 Telegram 原消息超时，请稍后重试', 504) from None
     require_ordinary_activity(sample['text'])
     event = dict(sample, target=task['target'], message_id=message_id, edited=False)
-    if not matches(task, event) or sample['buttons'].count(task['steps'][-1]['text']) != 1:
+    if not matches(task, event):
         raise DomainError('packet_not_matched', '原消息不符合任务规则，或没有唯一的领取按钮', 422)
     if rt.store.get_task(task['id'])['revision'] != task['revision']:
         raise DomainError('revision_conflict', '任务已修改，请重新发送原消息', 409)

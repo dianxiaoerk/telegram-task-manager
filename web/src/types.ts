@@ -33,7 +33,14 @@ export type Step =
   | { type: 'send'; text: string }
   | { type: 'send'; choices: string[] }
   | { type: 'wait'; seconds: number; max_seconds?: number }
-  | { type: 'click'; text: string; activity?: ActivityKind; packet?: PacketRule }
+  | {
+      type: 'click'
+      text: string
+      activity?: ActivityKind
+      packet?: PacketRule
+      delay_seconds?: number
+      delay_max_seconds?: number
+    }
 export interface TaskDraft {
   name: string
   kind: TaskKind
@@ -42,7 +49,13 @@ export interface TaskDraft {
   enabled: boolean
   schedule: { time: string; timezone: string } | null
   steps: Step[]
-  match: { include: string[]; exclude: string[]; buttons: string[]; sender: string | null }
+  match: {
+    button_mode?: 'exact' | 'contains'
+    include: string[]
+    exclude: string[]
+    buttons: string[]
+    sender: string | null
+  }
   reply: { text: string; daily_limit: number; retract_after: number | null }
 }
 export interface Task extends TaskDraft {

@@ -172,3 +172,23 @@ describe('任务草稿与服务边界', () => {
     expect(runTone.submitted).toBe('blue')
   })
 })
+
+it('领取延迟与唯一包含匹配随任务往返，拒绝越界或倒置区间', () => {
+  const form = { ...presetForm('packet', 'account-1', 'Asia/Shanghai'), target: '-123' }
+  Object.assign(form.steps[0], { delay: '1.5', delayMax: '3' })
+  const draft = toDraft(form)
+  expect(draft.match.button_mode).toBe('contains')
+  expect(draft.steps[0]).toMatchObject({ delay_seconds: 1.5, delay_max_seconds: 3 })
+  expect(toForm(draft as Parameters<typeof toForm>[0]).steps[0]).toMatchObject({
+    delay: '1.5',
+    delayMax: '3',
+  })
+  for (const [delay, delayMax] of [
+    ['-1', '2'],
+    ['2', '1'],
+    ['1', '301'],
+  ]) {
+    Object.assign(form.steps[0], { delay, delayMax })
+    expect(Object.keys(validateForm(form))).not.toHaveLength(0)
+  }
+})

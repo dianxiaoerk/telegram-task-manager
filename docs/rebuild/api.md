@@ -15,22 +15,26 @@
 - POST /tasks/{id}/preview {revision} → {token,expires_at,task:Task,warnings:[string]}
 - POST /tasks/{id}/run {revision,token} → {run:Run}，同 token 重复返回原 run。首次使用检查任务版本、账号版本和连接世代，账号重连后需重新预览。
 - POST /tasks/simulate {match,text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}。预览时用未保存的条件试算，复用执行器的匹配函数。试算只校验文本、发送者标识与按钮标签，不访问 Telegram 或写入任务。
-- POST /tasks/simulate-quiz {text,buttons:[string]} → {selected_button:string|null}。仅本地算术试算，返回原样选项或 null。
+- POST /tasks/simulate-quiz {text,buttons:[string]} → {selected_button:string|null,reply_text:string|null}。本地识别算式和明确的选数字提示。有按钮时仅返回唯一匹配的原样选项。无按钮时按私聊规则返回可精确表示的数字回复。不确定时两项均为 null。
 - POST /tasks/{id}/simulate {text,buttons:[string],sender?} → {matched,reasons:[string],selected_button?}，只读试算。发送者按保存后的标识比对。签到含点击步骤时，正式模式在创建或修改动作及目标时要求目标为私聊机器人。
 - POST /tasks/{id}/message-sample {link} → {text,buttons:[string],sender:string|null}。用已连接的任务账号读取目标对话中的一条 Telegram 消息，供匹配试算填写表单。支持公开、私有及话题消息的 t.me 链接。此接口仅在正式模式可用，只读取消息样本。
 - GET /runs?task_id=&status=&limit=50&before= → {items:[Run],next_cursor?}；GET /runs/{id} → {run:Run,actions:[Action],retractions:[Retraction]}；POST /runs/{id}/cancel → Run
-- POST /demo/events {task_id,text,buttons:[string],message_id?} → {matched,run?:Run}，仅虚拟客户端
+- POST /demo/events {task_id,text,buttons:[string],sender?,message_id?,quiz?:{text,buttons:[string]}} → {matched,run?:Run}。仅演示环境可投递。quiz 和 auto 模式默认使用示例选择题，直接模式可传入 quiz 模拟点击后的数字验证。小程序仅模拟确认，不访问外部站点。
 - GET /runs/pending-apps → {items:[{run_id,task_name}]}。有待确认入口时，GET /runs/{id} 包含 mini_app {request_id,run_id,task_name,origin,bot,username,telegram,expires_at,opening}。适用的群活动另有 source_url。
 - POST /runs/{id}/open-app {request_id} → {url}。仅经管理员明确确认后返回一次。确认保留 5 分钟，任务或账号失效、活动按钮变化、过期、服务重启时停止。启动参数和 WebView 地址只在内存中处理。
 - GET /settings → {mode,timezone,telegram_configured,ai:{configured,host,model,timeout,vision},capabilities:{qr_login,live_execution,ai,bot_management,backup},storage:{engine:'sqlite',schema_version:2}}
 - POST /ai/test {kind:'text'|'vision'} → {ok,elapsed_ms}。服务端固定的合成单选题，使用当前服务额度。
 - GET /health → {status:'ok',version,mode}
 
-TaskDraft = {name,kind:'sign'|'monitor'|'reply',account_id,target,enabled,schedule:{time,timezone}|null,steps:[{type:'send',text}|{type:'wait',seconds,max_seconds?}|{type:'click',text,activity?,packet?}],match:{include:[string],exclude:[string],buttons:[string],sender:string|null},reply:{text,daily_limit,retract_after:number|null}}。
+TaskDraft = {name,kind:'sign'|'monitor'|'reply',account_id,target,enabled,schedule:{time,timezone}|null,steps:[{type:'send',text}|{type:'wait',seconds,max_seconds?}|{type:'click',text,activity?,packet?,delay_seconds?,delay_max_seconds?}],match:{button_mode?:'exact'|'contains',include:[string],exclude:[string],buttons:[string],sender:string|null},reply:{text,daily_limit,retract_after:number|null}}。
 
 可选的 max_seconds 指定随机等待上限，须满足 0 ≤ seconds ≤ max_seconds ≤ 3600，所有等待按上限合计最多 7200 秒。未传时为固定等待。packet 仅用于 monitor 最后一个点击步骤，前面只允许等待，按钮须与 match.buttons 中唯一标签相同。格式为 {mode:'quiz'|'mini_app'|'auto',bot,timeout?:5..300,questions?:1..3,join_text?:string,ai?:'off'|'text'|'vision'}。默认等待 30 秒、1 道题、私聊按钮「参与抽奖」、本地算术。正式环境保存时把 bot 绑定到核验过的机器人数字 ID。原有仅点击步骤继续按直接领取执行。
 
-监听的点击步骤可选 activity（red_packet 或 giveaway），用于标记活动用途；已有任务可以保留原配置。领取和参与使用同一套匹配与防重，活动用途不会改变按钮提交方式。
+监听的点击步骤可选 activity（red_packet 或 giveaway）。delay_seconds 默认为 0，设置 delay_max_seconds 后在两者之间均匀随机等待，范围 0–300 秒，允许小数，上限不得小于下限。等待计入累计上限，每次命中只抽取一次，等待期间可取消。非零延迟会在运行时间线单独记录等待步骤及本次秒数。旧配置无需迁移。
+
+button_mode 缺省为 exact。新建活动预设使用 contains，要求匹配条件与最后一个点击步骤共用一个关键词，前面仅允许等待。比较时忽略空白和表情变体选择符，在消息中只能命中一个按钮。提交前重新核对来源、任务版本、实际按钮类型及回调数据或链接。人数后缀变化不影响同一入口，多个候选不会择一点击。
+
+直接模式跟进原消息可核实的来源机器人，最多等待 15 秒、处理 1 道本地数字题。指定机器人模式核对已绑定的 ID，匹配的 Telegram start 链接会发送一次带活动参数的 /start。只接受本次回调、同一原消息的编辑、机器人明确回复原消息的群内更新或本轮机器人私聊。群内文本回复需要明确的回复要求。私聊无按钮时可回复普通算式的精确数字结果。只有收到明确的答题后回点指示才会复核并回点原回调一次。图片验证码、人机或凭据验证需本人处理。mini_app 不答题，auto 可继续处理指定私聊按钮。小程序始终需要确认。接口返回和普通活动结果提示只记录为 submitted，不据此宣称到账或中奖。
 
 签到的发送步骤还支持 {type:'send',choices:[string]}，每步独立随机选择并发送一条，可跨步骤抽到相同内容。choices 包含 2 至 20 条单行消息，每条最多 4096 个字符，与 text 二选一。
 

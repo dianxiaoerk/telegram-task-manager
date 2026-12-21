@@ -5,10 +5,13 @@ import { request } from '../../lib/api'
 import { lines } from '../../lib/format'
 import { useMutation } from '../../lib/hooks'
 
-export function QuizTrial() {
+export type DemoQuiz = { text: string; buttons: string[] }
+type TrialResult = { selected_button: string | null; reply_text: string | null }
+
+export function QuizTrial({ onChange }: { onChange?: (value: DemoQuiz) => void }) {
   const [text, setText] = useState('请计算：6 × 4 + 3 = ?')
   const [options, setOptions] = useState('A. 24\nB. 27\nC. 30')
-  const [answer, setAnswer] = useState<string | null>()
+  const [answer, setAnswer] = useState<TrialResult>()
   const trial = useMutation()
   function reset() {
     setAnswer(undefined)
@@ -22,7 +25,7 @@ export function QuizTrial() {
         <Icon icon={ChevronDown} size={16} />
       </summary>
       <div>
-        <p>可以改成机器人实际发出的普通算术题。只预览会选哪个按钮。</p>
+        <p>可以改成机器人实际发出的普通算术题。选项留空可试算私聊数字回复。</p>
         <fieldset disabled={trial.busy}>
           <Field label="算术题正文" htmlFor="quiz-text">
             <textarea
@@ -31,6 +34,7 @@ export function QuizTrial() {
               value={text}
               onChange={(event) => {
                 setText(event.target.value)
+                onChange?.({ text: event.target.value, buttons: lines(options) })
                 reset()
               }}
             />
@@ -41,6 +45,7 @@ export function QuizTrial() {
               value={options}
               onChange={(event) => {
                 setOptions(event.target.value)
+                onChange?.({ text, buttons: lines(event.target.value) })
                 reset()
               }}
             />
@@ -48,16 +53,16 @@ export function QuizTrial() {
           <Button
             icon={Calculator}
             busy={trial.busy}
-            disabled={!text.trim() || !options.trim()}
+            disabled={!text.trim()}
             onClick={() =>
               void trial.run(
                 (signal) =>
-                  request<{ selected_button: string | null }>('/tasks/simulate-quiz', {
+                  request<TrialResult>('/tasks/simulate-quiz', {
                     method: 'POST',
                     body: { text, buttons: lines(options) },
                     signal,
                   }),
-                { onSuccess: (data) => setAnswer(data.selected_button) },
+                { onSuccess: setAnswer },
               )
             }
           >
@@ -67,9 +72,11 @@ export function QuizTrial() {
         <ErrorNotice error={trial.error} />
         {answer !== undefined && (
           <div className="simulation-result" role="status">
-            {answer === null
-              ? '无法确定唯一答案，实际执行时将停止并提示手动处理。'
-              : `会选择「${answer}」`}
+            {answer.selected_button
+              ? `会选择「${answer.selected_button}」`
+              : answer.reply_text != null
+                ? `会回复数字「${answer.reply_text}」`
+                : '本地无法确定唯一答案，验证码、人机验证和有歧义的题目需手动处理。'}
           </div>
         )}
       </div>

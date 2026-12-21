@@ -1,4 +1,4 @@
-"""Route one matched button through explicit, bounded Telegram actions."""
+"""One bounded conversation per account and bot, with durable intent per RPC."""
 from __future__ import annotations
 
 import asyncio
@@ -8,7 +8,7 @@ from ..execution.actions import ActionStopped
 from ..models import task_activity
 from ..transport import GatewayRejected
 from ..transport.submission import submission_guard
-from .telegram import require_ordinary_activity
+from .telegram import receipt, require_ordinary_activity
 
 
 class PacketFlows:
@@ -19,37 +19,44 @@ class PacketFlows:
         self._bots = WeakValueDictionary()
 
     async def execute(self, pending, index, step, guard):
-        rule = step['packet']
         task = guard()
-        key = task['account_id'], rule['bot']
-        lock = self._bots.setdefault(key, asyncio.Lock())
-        # The private conversation is shared by different source groups. Release
-        # this lock as soon as a Mini App has been handed off to the user.
-        async with lock:
-            task = guard()
-            try:
-                with submission_guard(guard, task=task, event=pending.event):
-                    chat = self.actions.gateway.packet_session(
-                        task['account_id'], task['target'], pending.event['message_id'], rule)
+        # Legacy direct activities have no configured private peer. Bind only
+        # the verified bot that authored this exact group keyboard.
+        rule = step.get('packet') or dict(mode='direct', bot=None, timeout=15, questions=1,
+                                          join_text=step['text'])
+        try:
+            with submission_guard(guard, task=task, event=pending.event):
+                chat = self.actions.gateway.packet_session(
+                    task['account_id'], task['target'], pending.event['message_id'], rule)
+                async with asyncio.timeout(15):
+                    await chat.identify()
+                key = task['account_id'], chat.bot_id or task['target']
+                async with self._bots.setdefault(key, asyncio.Lock()):
+                    guard()
                     try:
                         return await self._run(chat, pending, index, step, guard, task_activity(task) == 'giveaway')
                     finally:
                         chat.close()
-            except GatewayRejected as error:
-                raise ActionStopped('failed', error.message) from error
-            except TimeoutError as error:
-                raise ActionStopped('failed', '等待领取机器人超时，请到私聊核对，未重发') from error
+        except GatewayRejected as error:
+            raise ActionStopped('failed', error.message) from error
+        except TimeoutError as error:
+            raise ActionStopped('failed', '活动入口复核或等待验证题超时，请到 Telegram 核对，未重发') from error
 
     async def _run(self, chat, pending, index, step, guard, giveaway):
-        rule = step['packet']
+        rule = chat.rule
         run_id = pending.id
         async with asyncio.timeout(15):
             await chat.prepare()
             entry = source = await chat.group_entry(step['text'])
-        chat.bind(entry, lambda mid: self.actions.store.reserve_packet_reply(run_id, rule['bot'], mid))
+
+        def arm():
+            # Only after the first final readback may an edit legitimately
+            # replace the trigger with a different verification keyboard.
+            pending.following = True
+
+        chat.bind(entry, lambda peer, mid: self.actions.store.reserve_packet_reply(run_id, peer, mid), arm)
         questions = 0
-        joined = False
-        initiated = False
+        joined = initiated = resumed = False
         deadline = None
         while True:
             guard()
@@ -64,44 +71,58 @@ class PacketFlows:
                     run_id, index, 'send', '已按活动入口向指定机器人发送启动指令',
                     lambda: chat.start(entry, source), guard)
             else:
+                reply = entry.kind == 'reply'
                 if entry.is_answer:
                     questions += 1
                     method = 'AI' if entry.kind == 'ai_answer' else '本地算术'
-                    description = f'已提交第 {questions} 道题的唯一匹配选项（{method}）'
+                    scope = '私聊' if entry.private else '群内'
+                    action = '回复数字' if reply else '点击唯一匹配选项'
+                    description = f'已在{scope}{action}（第 {questions} 题，{method}）'
                 elif entry.private:
                     if joined:
                         raise GatewayRejected('已点击参与按钮，请在 Telegram 核对结果')
                     joined = True
                     description = '已点击指定机器人的参与按钮'
+                elif resumed:
+                    description = '已按机器人明确提示复核并回点原活动入口'
                 else:
                     description = '已点击群消息上的抽奖入口' if giveaway else '已点击群消息上的领取按钮'
                 result = await self.actions.packet_action(
-                    run_id, index, 'click', description, lambda: chat.callback(entry), guard)
-                require_ordinary_activity(getattr(result, 'message', '') or '')
-                if entry.kind == 'direct':
-                    if giveaway:
-                        return '已提交参与操作，请在原对话核对报名结果'
-                    return '已提交直接领取，请在原对话核对结果'
+                    run_id, index, 'send' if reply else 'click', description,
+                    lambda: chat.reply(entry) if reply else chat.callback(entry), guard)
+                text = getattr(result, 'message', '') or ''
+                require_ordinary_activity(text)
                 url = getattr(result, 'url', None)
                 if url:
-                    follow = chat.linked_entry(url, entry)
-                    source, entry = entry, follow
+                    source, entry = entry, chat.linked_entry(url, entry)
                     index += 1
                     continue
-                if entry.is_answer and questions >= rule['questions'] and rule['mode'] == 'quiz':
-                    if giveaway:
-                        return '已提交答题选项，请到机器人对话核对报名结果'
-                    return '已提交答题选项，请到机器人对话核对领取结果'
+                if outcome := receipt(text):
+                    return outcome
+                if entry.kind == 'direct':
+                    return '已提交直接操作，无法核实来源机器人，请到原对话核对'
+                if text:
+                    chat.popup(text, entry)
             index += 1
-            self.actions.store.run_progress(run_id, '已提交活动动作，正在等待指定机器人回复')
+            self.actions.store.run_progress(run_id, '动作已提交，正在等待关联的群内更新或机器人私聊')
             if deadline is None:
                 deadline = asyncio.get_running_loop().time() + rule['timeout']
+            can_answer = questions < rule['questions']
+            # A completed quiz can still have a receipt or explicit instruction
+            # queued before its final RPC returned. Do not wait the full window.
+            finishing = not can_answer and rule['mode'] in ('quiz', 'direct')
+            until = min(deadline, asyncio.get_running_loop().time() + .35) if finishing else deadline
             try:
-                async with asyncio.timeout_at(deadline):
-                    entry = source = await chat.next_private(self.ai, can_answer=questions < rule['questions'])
+                async with asyncio.timeout_at(until):
+                    entry = source = await chat.next_update(self.ai, can_answer=can_answer)
             except TimeoutError:
-                if questions or joined or (not initiated and rule['mode'] == 'auto'):
-                    return '活动动作已提交，等待后续回复超时，请到 Telegram 核对结果'
+                if questions or joined or (not initiated and rule['mode'] in ('auto', 'direct')):
+                    return '活动动作已提交，未收到明确回执，请到 Telegram 核对结果'
                 raise
-            if entry is None:
-                return '收到机器人回复，请前往私聊核对活动结果'
+            if isinstance(entry, str):
+                return entry
+            if entry.kind == 'resume':
+                if resumed or not questions or chat.original.kind != 'callback':
+                    raise GatewayRejected('无法安全回点原入口，请在 Telegram 核对')
+                resumed = True
+                entry = source = chat.original

@@ -9,7 +9,7 @@ from aiohttp import web
 from ..accounts.binding import same_revision
 from ..http_support import RUNTIME, SESSION, body, exact, revision
 from ..models import DomainError, TASK_FIELDS, match_message
-from ..packets.arithmetic import choose_arithmetic_option
+from ..packets.arithmetic import choose_arithmetic_option, numeric_reply
 from ..runs.views import run_view, run_views
 from .configuration import create_task, update_task
 from .message_links import parse_message_link
@@ -119,7 +119,7 @@ async def simulate_quiz(request):
     exact(data, {'text', 'buttons'})
     text, buttons, _ = event_body(data)
     selected = choose_arithmetic_option(text, buttons)
-    return web.json_response({'selected_button': selected})
+    return web.json_response({'selected_button': selected, 'reply_text': None if buttons else numeric_reply(text)})
 
 
 async def simulate_draft(request):
@@ -175,7 +175,17 @@ async def demo_event(request):
     if rt.settings.mode != 'demo':
         raise DomainError('demo_unavailable', '正式环境不可发送模拟事件', 404)
     data = await body(request)
-    exact(data, {'task_id', 'text', 'buttons', 'sender', 'message_id'})
+    exact(data, {'task_id', 'text', 'buttons', 'sender', 'message_id', 'quiz'})
+    fixture = {}
+    if 'quiz' in data:
+        quiz = data['quiz']
+        if not isinstance(quiz, dict):
+            raise DomainError('invalid_quiz', '模拟验证题格式无效', 422)
+        exact(quiz, {'text', 'buttons'})
+        prompt, labels, _ = event_body(quiz)
+        if not prompt.strip() or len(prompt) > 256:
+            raise DomainError('invalid_quiz', '请填写 1–256 字的模拟验证题', 422)
+        fixture['demo_quiz'] = dict(text=prompt, buttons=labels)
     task = rt.store.get_task(data.get('task_id'))
     text, buttons, sender = event_body(data)
     message_id = data.get('message_id', secrets.randbelow(2 ** 30) + 1)
@@ -183,7 +193,7 @@ async def demo_event(request):
         raise DomainError('invalid_message_id', '消息标识应为正整数', 422)
     result = match_message(task, text, buttons, sender)
     runs = await rt.engine.handle_event(task['account_id'], dict(target=task['target'], message_id=message_id,
-                          text=text, buttons=buttons, sender=sender, edited=False))
+                          text=text, buttons=buttons, sender=sender, edited=False, **fixture))
     selected = next((run for run in runs if run['task_id'] == task['id']), None)
     return web.json_response({'matched': result['matched'],
                               'run': run_view(selected, current_task_name=task['name']) if selected else None})

@@ -208,6 +208,23 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.12)
         self.assertEqual(len(self.rt.gateway.calls), 1)
 
+    async def test_demo_runs_delayed_quiz_and_replies_without_a_keyboard(self):
+        task = await self.task(kind='monitor', target='-101', match={'buttons': ['领取'], 'button_mode': 'contains'},
+                               steps=[dict(type='click', text='领取', delay_seconds=.01,
+                                           packet={'mode': 'auto', 'bot': '@demo_bot'})])
+        data = dict(task_id=task['id'], buttons=['🎁 领 取 2/3'], quiz=dict(text='请回复：3加5=?', buttons=[]))
+        response = await self.client.post('/api/demo/events', json=data, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        run = (await response.json())['run']
+        async with asyncio.timeout(2):
+            while self.rt.store.get_run(run['id'])['status'] in ('queued', 'running'):
+                await asyncio.sleep(.005)
+        self.assertEqual(self.rt.store.get_run(run['id'])['status'], 'submitted')
+        actions = self.rt.store.list_actions(run['id'])
+        self.assertEqual([a['type'] for a in actions], ['wait', 'send', 'send'])
+        self.assertIn('0.01 秒', actions[0]['reason'])
+        self.assertEqual([c['text'] for c in self.rt.gateway.calls], ['/start demo', '8'])
+
     async def test_simulation_is_readonly(self):
         task = await self.task(kind='monitor', steps=[{'type': 'click', 'text': '领取'}],
                                match={'include': ['红包'], 'buttons': ['领取']})

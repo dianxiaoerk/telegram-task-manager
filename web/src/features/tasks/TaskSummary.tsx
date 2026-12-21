@@ -2,7 +2,14 @@ import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
 import { stepLabel, timezoneLabel } from '../../lib/format'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
-import { activityOf, packetFlowName, packetOf, taskKindLabel } from './presets'
+import {
+  delayLabel,
+  isPacketTask,
+  activityOf,
+  packetFlowName,
+  packetOf,
+  taskKindLabel,
+} from './presets'
 export function TaskSummary({
   task,
   accounts,
@@ -14,6 +21,7 @@ export function TaskSummary({
 }) {
   const account = accounts.find((item) => item.id === task.account_id)
   const packet = packetOf(task)
+  const activity = activityOf(task)
   const messages = task.steps.filter((step) => step.type === 'send').length
   const hasRandomMessages = task.steps.some((step) => 'choices' in step)
   return (
@@ -67,20 +75,35 @@ export function TaskSummary({
             。
           </p>
           {task.match.buttons.length > 0 && (
-            <p>消息里要有且只有一个按钮与「{task.match.buttons.join('」或「')}」完全相同。</p>
+            <p>
+              {task.match.button_mode === 'contains'
+                ? `仅匹配唯一包含「${task.match.buttons[0]}」的按钮，忽略空格。`
+                : `消息里要有且只有一个按钮与「${task.match.buttons.join('」或「')}」完全相同。`}
+            </p>
           )}
           <p>{task.match.sender ? `只匹配来自 ${task.match.sender} 的消息。` : '不限发送者。'}</p>
         </div>
       )}
+      {isPacketTask(task) && !packet && (
+        <div className="summary-rule">
+          <h4>{packetFlowName('direct', activity)}</h4>
+          <p>
+            仅跟进可核实的来源机器人。遇到启动链接会发送 /start，最多等待 15 秒处理 1 道数字题。
+          </p>
+        </div>
+      )}
       {packet && (
         <div className="summary-rule">
-          <h4>{packetFlowName(packet.mode, activityOf(task))}</h4>
+          <h4>{packetFlowName(packet.mode, activity)}</h4>
           <p>
             仅跟进机器人 {packet.bot}，最多等待 {packet.timeout} 秒。
           </p>
           <p>遇到匹配的启动链接时，向该机器人发送带活动参数的 /start 指令。</p>
           {packet.mode !== 'mini_app' && (
-            <p>最多处理 {packet.questions} 道选择题。普通算术优先在本地计算。</p>
+            <p>
+              最多处理 {packet.questions}{' '}
+              道题。群内或私聊算术题优先在本地计算，点击唯一选项或按题意回复数字。
+            </p>
           )}
           {(packet.ai === 'text' || packet.ai === 'vision') && (
             <p>
@@ -126,7 +149,17 @@ export function TaskSummary({
                 }
                 size={16}
               />
-              <span className="pre-wrap">{stepLabel(step)}</span>
+              <span className="pre-wrap">
+                {step.type === 'click' &&
+                  task.kind === 'monitor' &&
+                  (isPacketTask(task) || step.delay_seconds != null) && (
+                    <>
+                      {delayLabel(step.delay_seconds, step.delay_max_seconds, activity)}
+                      <br />
+                    </>
+                  )}
+                {stepLabel(step)}
+              </span>
             </li>
           ))}
         </ol>

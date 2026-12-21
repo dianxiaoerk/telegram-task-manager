@@ -13,6 +13,7 @@ class PendingRun:
     target: tuple[str, str]
     generation: int | None
     event: dict | None
+    following: bool = False
 
 
 class RunQueue:

@@ -278,7 +278,7 @@ class Gateway:
         raise NotImplementedError
 
     def packet_session(self, account_id, target, message_id, packet):
-        raise GatewayRejected('演示环境请用规则试算预览机器人流程')
+        raise NotImplementedError
 
     async def list_dialogs(self, account_id, *, guard: Callable[[], None] | None = None) -> dict:
         connection = self._lease(account_id)
@@ -348,6 +348,10 @@ class FakeGateway(Gateway):
 
     def _make_client(self, account):
         return _FakeClient()
+
+    def packet_session(self, account_id, target, message_id, packet):
+        from .packets.demo import DemoPacketSession
+        return DemoPacketSession(self, account_id, target, message_id, packet)
 
     def _allocate_message_id(self):
         try:
@@ -625,7 +629,10 @@ class TelethonGateway(Gateway):
                     payload['reply_to_message_id'] = reply_to
                 session = connection.packet_inboxes.get(target)
                 if session is not None and sender == target and getattr(message, 'out', None) is False:
-                    session.receive(message_id, _edited, bool(payload['buttons']))
+                    session.receive(message_id, _edited, bool(payload['buttons']), payload['text'])
+                for flow in tuple(connection.packet_inboxes.values()):
+                    if target == flow.target:
+                        flow.receive_group(message, _edited)
                 await self.event_handler(account_id, payload)
             event = builder(incoming=True)
             connection.client.add_event_handler(handle, event)
@@ -746,7 +753,7 @@ class TelethonGateway(Gateway):
             raise GatewayRejected('没有唯一且明确回复本次发送的签到按钮消息')
         return candidates[0]
 
-    async def _refresh_message(self, account_id, connection, entity, message_id):
+    async def _refresh_message(self, account_id, connection, entity, message_id, *, follow_up=False):
         try:
             message = await connection.client.get_messages(entity, ids=message_id)
         except Exception as error:
@@ -763,7 +770,8 @@ class TelethonGateway(Gateway):
         sender = getattr(message, 'sender', None)
         if sender is not None and self._peer_id(sender) != sender_id:
             raise GatewayRejected('原消息的发送者信息不一致')
-        current_submission.get().check_match(message, sender_id)
+        if not follow_up:
+            current_submission.get().check_match(message, sender_id)
         return message
 
     async def _rpc(self, action):

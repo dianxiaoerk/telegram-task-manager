@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, ExternalLink, Ticket } from 'lucide-react'
 import { Button, ErrorNotice, Icon, Notice } from '../../components/ui'
+import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
 import { dateTime } from '../../lib/format'
 import { navigate, useMutation, useResource } from '../../lib/hooks'
@@ -45,10 +46,28 @@ export function MiniAppPrompt({
   onChange: () => void
   onOpening: (busy: boolean) => void
 }) {
+  const demo = useWorkbench().session.mode === 'demo'
   const mutation = useMutation()
   const [warning, setWarning] = useState('')
   function confirm() {
     if (mutation.busy) return
+    if (demo) {
+      void mutation.run(
+        (signal) =>
+          request(`/runs/${endpointId(prompt.run_id)}/open-app`, {
+            method: 'POST',
+            body: { request_id: prompt.request_id },
+            signal,
+          }),
+        {
+          onSuccess: () => {
+            onChange()
+            window.dispatchEvent(new Event('mini-app-changed'))
+          },
+        },
+      )
+      return
+    }
     const tab = window.open('about:blank', '_blank')
     if (!tab) {
       setWarning('浏览器阻止了新窗口。请允许工作台打开新标签页后再试。')
@@ -103,10 +122,13 @@ export function MiniAppPrompt({
         机器人 {prompt.username ? '@' + prompt.username : prompt.bot} · {prompt.origin}
       </p>
       <p>
-        {prompt.telegram
-          ? '将通过 Telegram 打开，请确认当前客户端选中了本次执行账号。'
-          : '将为本次执行账号申请小程序页面，打开时会向该应用提供 Telegram 登录信息。'}
-        打开后可能自动参与抽奖。入口有效至 {dateTime(prompt.expires_at, { second: '2-digit' })}。
+        {demo
+          ? '仅模拟打开，不访问外部站点。'
+          : prompt.telegram
+            ? '将通过 Telegram 打开，请确认当前客户端选中了本次执行账号。'
+            : '将为本次执行账号申请小程序页面，打开时会向该应用提供 Telegram 登录信息。'}
+        {!demo && '打开后可能自动参与抽奖。'}入口有效至{' '}
+        {dateTime(prompt.expires_at, { second: '2-digit' })}。
       </p>
       <ErrorNotice error={mutation.error} />
       {warning && <Notice tone="warning">{warning}</Notice>}

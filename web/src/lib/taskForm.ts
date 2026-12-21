@@ -6,6 +6,8 @@ export interface StepInput {
   type: Step['type'] | 'random-send'
   value: string
   maxValue?: string
+  delay?: string
+  delayMax?: string
   activity?: ActivityKind
   packet?: PacketRule
 }
@@ -22,6 +24,7 @@ export interface TaskForm {
   include: string
   exclude: string
   buttons: string
+  button_mode?: 'exact' | 'contains'
   sender: string
   reply_text: string
   daily_limit: string
@@ -58,11 +61,18 @@ export function toForm(task?: Task, accountId = '', timezone = 'Asia/Shanghai'):
       ...(step.type === 'wait' && step.max_seconds != null
         ? { maxValue: String(step.max_seconds) }
         : {}),
+      ...(step.type === 'click' && step.delay_seconds != null
+        ? { delay: String(step.delay_seconds) }
+        : {}),
+      ...(step.type === 'click' && step.delay_max_seconds != null
+        ? { delayMax: String(step.delay_max_seconds) }
+        : {}),
       ...(step.type === 'click' && step.packet ? { packet: step.packet } : {}),
       ...(step.type === 'click' && step.activity ? { activity: step.activity } : {}),
     })) ?? [{ id: newIdentifier(), type: 'send', value: '' }],
     include: task?.match.include.join(String.fromCharCode(10)) ?? '',
     exclude: task?.match.exclude.join(String.fromCharCode(10)) ?? '',
+    button_mode: task?.match.button_mode ?? 'exact',
     buttons: task?.match.buttons.join(String.fromCharCode(10)) ?? '',
     sender: task?.match.sender ?? '',
     reply_text: task?.reply.text ?? '',
@@ -99,6 +109,15 @@ export function validateForm(form: TaskForm): Record<string, string> {
     let totalWait = 0
     let sent = false
     form.steps.forEach((step, index) => {
+      if (form.kind === 'monitor' && step.type === 'click') {
+        const min = Number(step.delay || 0)
+        const max = Number(step.delayMax || min)
+        if (!Number.isFinite(min) || min < 0 || min > 300)
+          errors[`step-${index}-delay`] = '延迟应在 0 至 300 秒之间。'
+        else if (!Number.isFinite(max) || max < min || max > 300)
+          errors[`step-${index}-max`] = '随机上限不能小于延迟，最多 300 秒。'
+        else totalWait += max
+      }
       if (form.kind === 'sign' && step.type === 'click' && !sent)
         errors[`step-${index}`] = '签到的点击步骤前必须有本次执行的发送指令。'
       if (form.kind === 'sign' && step.type === 'click' && form.target.trim().startsWith('-'))
@@ -145,7 +164,17 @@ export function validateForm(form: TaskForm): Record<string, string> {
     }
   if (form.kind !== 'sign' && form.sender.trim() && !validTarget(form.sender))
     errors.sender = '指定发送者请用非零数字 ID 或 @用户名。'
-  const packet = form.steps.at(-1)?.packet
+  const last = form.steps.at(-1)
+  const packet = last?.packet
+  if (
+    form.kind === 'monitor' &&
+    (form.button_mode === 'contains' || packet) &&
+    (last?.type !== 'click' ||
+      form.steps.slice(0, -1).some((s) => s.type !== 'wait') ||
+      lines(form.buttons).length !== 1 ||
+      lines(form.buttons)[0] !== last.value)
+  )
+    errors.buttons = '请使用一个与点击步骤相同的按钮关键词，前面仅允许等待步骤。'
   if (form.kind === 'monitor' && packet) {
     if (!validTarget(packet.bot) || packet.bot.trim().startsWith('-'))
       errors.packet_bot = '请填写领取机器人的 @用户名或正整数 ID。'
@@ -197,6 +226,8 @@ function toStep(step: StepInput, kind: TaskKind): Step {
   }
   const click: Extract<Step, { type: 'click' }> = { type: 'click', text: step.value }
   if (kind === 'monitor') {
+    if (step.delay || step.delayMax) click.delay_seconds = Number(step.delay || 0)
+    if (step.delayMax) click.delay_max_seconds = Number(step.delayMax)
     if (step.activity) click.activity = step.activity
     if (step.packet)
       click.packet = {
@@ -226,6 +257,9 @@ export function toDraft(form: TaskForm): TaskDraft {
             include: lines(form.include),
             exclude: lines(form.exclude),
             buttons: lines(form.buttons),
+            ...(form.kind === 'monitor' && form.button_mode === 'contains'
+              ? { button_mode: form.button_mode }
+              : {}),
             sender: form.sender.trim() || null,
           },
     reply: {
