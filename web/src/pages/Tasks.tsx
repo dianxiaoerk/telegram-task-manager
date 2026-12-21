@@ -3,16 +3,12 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  CalendarCheck2,
-  Gift,
-  MessagesSquare,
-  Radio,
+  Copy,
   FlaskConical,
   Pencil,
   Play,
   Plus,
   Search,
-  Ticket,
   Trash2,
   X,
 } from 'lucide-react'
@@ -31,6 +27,7 @@ import {
   Loading,
   RunBadge,
   SectionHeading,
+  TaskKindIcon,
 } from '../components/ui'
 import { TaskDeleteConfirmation } from '../features/tasks/TaskDeleteConfirmation'
 import { TaskEditor } from '../features/tasks/TaskEditor'
@@ -98,21 +95,41 @@ export function TaskToggle({ task, onUpdated }: { task: Task; onUpdated: () => v
 
 export function TasksPage() {
   const resource = useResource<Items<Task>>('/tasks')
-  const { accounts, accountsError, accountsLoading, refreshAccounts, settings, notify } =
-    useWorkbench()
+  const {
+    accounts,
+    accountsError,
+    accountsLoading,
+    refreshAccounts,
+    settings,
+    notify,
+    selectedAccountId = '',
+    setSelectedAccountId,
+  } = useWorkbench()
   const route = useRoute()
   const selectedId = route.params.get('task')
-  const [editing, setEditing] = useState<{ key: string; task?: Task; preset?: Preset }>()
+  const [editing, setEditing] = useState<{
+    key: string
+    task?: Task
+    preset?: Preset
+    duplicateFrom?: Task
+  }>()
   const [picker, setPicker] = useState(false)
-  function openEditor(preset?: Preset, task?: Task) {
+  const [quickRunTask, setQuickRunTask] = useState<Task>()
+
+  function openEditor(preset?: Preset, task?: Task, duplicateFrom?: Task) {
     setPicker(false)
-    setEditing({ key: newIdentifier(), task, preset })
+    setEditing({ key: newIdentifier(), task, preset, duplicateFrom })
   }
+
   const [search, setSearch] = useState('')
   const [kind, setKind] = useState('all')
   const [status, setStatus] = useState('all')
+  const [localAccount, setLocalAccount] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
+
+  const effectiveAccount = selectedAccountId || localAccount
+
   useEffect(() => {
     if (route.params.get('new') === '1') {
       const selectedPreset = presetNames.find((name) => route.params.get('preset') === name)
@@ -121,11 +138,13 @@ export function TasksPage() {
       navigate('tasks')
     }
   }, [route.params.toString()])
+
   const tasks = resource.data?.items ?? []
   const firstTask = !!resource.data && !tasks.length && !selectedId
   const online = accounts.some((account) => account.enabled && account.status === 'online')
   const filtered = tasks.filter(
     (task) =>
+      (!effectiveAccount || task.account_id === effectiveAccount) &&
       (kind === 'all' || task.kind === kind || activityOf(task) === kind) &&
       (status === 'all' || task.enabled === (status === 'enabled')) &&
       `${task.name} ${task.target} ${accounts.find((account) => account.id === task.account_id)?.name || ''}`
@@ -136,12 +155,17 @@ export function TasksPage() {
   const currentPage = Math.min(page, totalPages)
   const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   const selected = tasks.find((task) => task.id === selectedId)
+
+  const hasFilters = Boolean(search || kind !== 'all' || status !== 'all' || effectiveAccount)
   const clearFilters = () => {
     setSearch('')
     setKind('all')
     setStatus('all')
+    setLocalAccount('')
+    if (selectedAccountId) setSelectedAccountId?.('')
     setPage(1)
   }
+
   return (
     <>
       <div className="page-heading task-heading">
@@ -169,219 +193,270 @@ export function TasksPage() {
           <FirstTaskHelp />
         </div>
       ) : (
-        <>
-          {!!tasks.length && !selectedId && <TaskPresets compact onChoose={openEditor} />}
-          <div className={`task-workspace ${selectedId ? 'has-detail' : ''}`}>
-            <section className="task-list-panel panel" aria-label="任务列表">
-              <div className="task-toolbar">
-                <div className="search-input">
-                  <Icon icon={Search} />
-                  <label className="sr-only" htmlFor="task-search">
-                    搜索任务
-                  </label>
-                  <input
-                    id="task-search"
-                    type="search"
-                    value={search}
-                    placeholder="搜索任务、目标或账号…"
-                    onChange={(event) => {
-                      setSearch(event.target.value)
-                      setPage(1)
-                    }}
-                  />
-                </div>
-                <div className="filter-row">
-                  <label className="sr-only" htmlFor="task-kind-filter">
-                    任务类型筛选
-                  </label>
-                  <select
-                    id="task-kind-filter"
-                    value={kind}
-                    onChange={(event) => {
-                      setKind(event.target.value)
-                      setPage(1)
-                    }}
-                  >
-                    <option value="all">全部类型</option>
-                    <option value="red_packet">{activityLabel.red_packet}</option>
-                    <option value="giveaway">{activityLabel.giveaway}</option>
-                    {Object.entries(kindLabel).map(([value, text]) => (
-                      <option key={value} value={value}>
-                        {text}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="sr-only" htmlFor="task-status-filter">
-                    任务状态筛选
-                  </label>
-                  <select
-                    id="task-status-filter"
-                    value={status}
-                    onChange={(event) => {
-                      setStatus(event.target.value)
-                      setPage(1)
-                    }}
-                  >
-                    <option value="all">全部状态</option>
-                    <option value="enabled">已启用</option>
-                    <option value="disabled">已停用</option>
-                  </select>
-                  {(search || kind !== 'all' || status !== 'all') && (
-                    <Button variant="ghost" onClick={clearFilters}>
-                      清除筛选
-                    </Button>
-                  )}
-                </div>
+        <div className="task-workspace">
+          <section className="task-list-panel panel" aria-label="任务列表">
+            <div className="task-toolbar">
+              <div className="search-input">
+                <Icon icon={Search} size={16} />
+                <label className="sr-only" htmlFor="task-search">
+                  搜索任务
+                </label>
+                <input
+                  id="task-search"
+                  type="search"
+                  value={search}
+                  placeholder="搜索任务、目标或账号…"
+                  onChange={(event) => {
+                    setSearch(event.target.value)
+                    setPage(1)
+                  }}
+                />
               </div>
-              {!resource.data && resource.loading ? (
-                <Loading slow={resource.slow} label="正在读取任务" />
-              ) : !resource.data && resource.error ? (
-                <Empty title="暂时无法读取任务">请检查服务连接后重试。</Empty>
-              ) : !filtered.length ? (
-                <Empty title={tasks.length ? '没有找到匹配的任务' : '暂无任务'}>
-                  {tasks.length ? '试试其他关键词，或清除筛选。' : '选择预设开始配置。'}
-                </Empty>
-              ) : (
-                <>
-                  <div className="task-list-header">
-                    <span>任务名称</span>
-                    <span>账号与目标</span>
-                    <span>触发方式</span>
-                    <span>最近执行</span>
-                    <span>运行状态</span>
-                  </div>
-                  <div className="task-rows">
-                    {visible.map((task) => {
-                      const account = accounts.find((item) => item.id === task.account_id)
-                      const activity = activityOf(task)
-                      return (
-                        <div
-                          key={task.id}
-                          className={`task-row ${task.id === selectedId ? 'is-selected' : ''}`}
-                          data-testid="task-row"
+              <div className="filter-row">
+                {accounts.length > 0 && !selectedAccountId && (
+                  <>
+                    <label className="sr-only" htmlFor="task-account-filter">
+                      执行账号筛选
+                    </label>
+                    <select
+                      id="task-account-filter"
+                      value={localAccount}
+                      onChange={(event) => {
+                        setLocalAccount(event.target.value)
+                        setPage(1)
+                      }}
+                    >
+                      <option value="">全部账号</option>
+                      {accounts.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.name}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                <label className="sr-only" htmlFor="task-kind-filter">
+                  任务类型筛选
+                </label>
+                <select
+                  id="task-kind-filter"
+                  value={kind}
+                  onChange={(event) => {
+                    setKind(event.target.value)
+                    setPage(1)
+                  }}
+                >
+                  <option value="all">全部类型</option>
+                  <option value="red_packet">{activityLabel.red_packet}</option>
+                  <option value="giveaway">{activityLabel.giveaway}</option>
+                  {Object.entries(kindLabel).map(([value, text]) => (
+                    <option key={value} value={value}>
+                      {text}
+                    </option>
+                  ))}
+                </select>
+                <label className="sr-only" htmlFor="task-status-filter">
+                  任务状态筛选
+                </label>
+                <select
+                  id="task-status-filter"
+                  value={status}
+                  onChange={(event) => {
+                    setStatus(event.target.value)
+                    setPage(1)
+                  }}
+                >
+                  <option value="all">全部状态</option>
+                  <option value="enabled">已启用</option>
+                  <option value="disabled">已停用</option>
+                </select>
+                {hasFilters && (
+                  <Button variant="ghost" onClick={clearFilters}>
+                    清除筛选
+                  </Button>
+                )}
+              </div>
+            </div>
+            {!resource.data && resource.loading ? (
+              <Loading slow={resource.slow} label="正在读取任务" />
+            ) : !resource.data && resource.error ? (
+              <Empty title="暂时无法读取任务">请检查服务连接后重试。</Empty>
+            ) : !filtered.length ? (
+              <Empty
+                title={tasks.length ? '没有找到匹配的任务' : '暂无任务'}
+                action={
+                  hasFilters ? (
+                    <Button variant="secondary" onClick={clearFilters}>
+                      重置筛选
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {tasks.length ? '试试其他关键词，或清除筛选条件。' : '点击右上角「新建任务」开始配置。'}
+              </Empty>
+            ) : (
+              <>
+                <div className="task-list-header">
+                  <span>任务名称</span>
+                  <span>账号与目标</span>
+                  <span>触发方式</span>
+                  <span>最近执行</span>
+                  <span>状态与操作</span>
+                </div>
+                <div className="task-rows">
+                  {visible.map((task) => {
+                    const account = accounts.find((item) => item.id === task.account_id)
+                    const activity = activityOf(task)
+                    const runnable =
+                      task.kind === 'sign' &&
+                      task.enabled &&
+                      !!account?.enabled &&
+                      account.status === 'online'
+                    return (
+                      <div
+                        key={task.id}
+                        className={`task-row ${task.id === selectedId ? 'is-selected' : ''}`}
+                        data-testid="task-row"
+                      >
+                        <button
+                          type="button"
+                          className="task-open"
+                          aria-label={`查看任务 ${task.name}`}
+                          aria-current={task.id === selectedId ? 'true' : undefined}
+                          onClick={() => navigate('tasks', { task: task.id })}
                         >
-                          <button
-                            type="button"
-                            className="task-open"
-                            aria-label={`查看任务 ${task.name}`}
-                            aria-current={task.id === selectedId ? 'true' : undefined}
-                            onClick={() => navigate('tasks', { task: task.id })}
-                          >
-                            <span className={`kind-icon kind-${activity ?? task.kind}`}>
-                              <Icon
-                                icon={
-                                  activity === 'giveaway'
-                                    ? Ticket
-                                    : activity === 'red_packet'
-                                      ? Gift
-                                      : task.kind === 'sign'
-                                        ? CalendarCheck2
-                                        : task.kind === 'monitor'
-                                          ? Radio
-                                          : MessagesSquare
-                                }
-                              />
-                            </span>
-                            <span className="task-row-main">
-                              <strong>{task.name}</strong>
-                              <span className="task-row-meta">
-                                {taskKindLabel(task)}
-                                <span className="compact-schedule">
-                                  {' '}
-                                  ·{' '}
-                                  {task.schedule
-                                    ? task.schedule.time
-                                    : task.kind === 'sign'
-                                      ? '手动执行'
-                                      : '事件触发'}
-                                </span>
-                              </span>
-                            </span>
-                            <span className="task-account">
-                              <span>{account?.name || '账号不可用'}</span>
-                              <span className="task-target mono">{task.target}</span>
-                            </span>
-                            <span className="task-row-schedule">
-                              <strong>
+                          <TaskKindIcon kind={task.kind} activity={activity} />
+                          <span className="task-row-main">
+                            <strong>{task.name}</strong>
+                            <span className="task-row-meta">
+                              {taskKindLabel(task)}
+                              <span className="compact-schedule">
+                                {' '}
+                                ·{' '}
                                 {task.schedule
-                                  ? '每天 ' + task.schedule.time
+                                  ? task.schedule.time
                                   : task.kind === 'sign'
                                     ? '手动执行'
-                                    : '消息触发'}
-                              </strong>
-                              {task.schedule && (
-                                <small>{timezoneLabel(task.schedule.timezone)}</small>
-                              )}
+                                    : '事件触发'}
+                              </span>
                             </span>
-                            <span className="task-last-run">
-                              {task.last_run ? (
-                                <>
-                                  <RunBadge status={task.last_run.status} />
-                                  <small>{dateTime(task.last_run.created_at)}</small>
-                                </>
-                              ) : (
-                                '暂无记录'
-                              )}
-                            </span>
-                          </button>
+                          </span>
+                          <span className="task-account">
+                            <span>{account?.name || '账号不可用'}</span>
+                            <span className="task-target mono">{task.target}</span>
+                          </span>
+                          <span className="task-row-schedule">
+                            <strong>
+                              {task.schedule
+                                ? '每天 ' + task.schedule.time
+                                : task.kind === 'sign'
+                                  ? '手动执行'
+                                  : '消息触发'}
+                            </strong>
+                            {task.schedule && (
+                              <small>{timezoneLabel(task.schedule.timezone)}</small>
+                            )}
+                          </span>
+                          <span className="task-last-run">
+                            {task.last_run ? (
+                              <>
+                                <RunBadge status={task.last_run.status} />
+                                <small>{dateTime(task.last_run.created_at)}</small>
+                              </>
+                            ) : (
+                              <span className="visually-muted">暂无记录</span>
+                            )}
+                          </span>
+                        </button>
+                        <div className="task-row-controls">
+                          <div className="row-quick-actions">
+                            {task.kind === 'sign' && (
+                              <Button
+                                variant="ghost"
+                                className="icon-button row-action-btn"
+                                icon={Play}
+                                aria-label={`快捷执行 ${task.name}`}
+                                title={runnable ? '执行一次' : '需启用任务且账号在线'}
+                                disabled={!runnable}
+                                onClick={() => setQuickRunTask(task)}
+                              />
+                            )}
+                            <Button
+                              variant="ghost"
+                              className="icon-button row-action-btn"
+                              icon={Copy}
+                              aria-label={`复制任务 ${task.name}`}
+                              title="复制任务"
+                              onClick={() => openEditor(undefined, undefined, task)}
+                            />
+                          </div>
                           <TaskToggle task={task} onUpdated={resource.refresh} />
                         </div>
-                      )
-                    })}
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="pagination">
+                  <div>
+                    <span>共 {filtered.length} 项</span>
+                    <label className="sr-only" htmlFor="task-page-size">
+                      每页任务数
+                    </label>
+                    <select
+                      id="task-page-size"
+                      value={pageSize}
+                      onChange={(event) => {
+                        setPageSize(Number(event.target.value))
+                        setPage(1)
+                      }}
+                    >
+                      {[20, 25, 50].map((size) => (
+                        <option key={size} value={size}>
+                          {size} 项 / 页
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <div className="pagination">
-                    <div>
-                      <span>共 {filtered.length} 项</span>
-                      <label className="sr-only" htmlFor="task-page-size">
-                        每页任务数
-                      </label>
-                      <select
-                        id="task-page-size"
-                        value={pageSize}
-                        onChange={(event) => {
-                          setPageSize(Number(event.target.value))
-                          setPage(1)
-                        }}
-                      >
-                        {[20, 25, 50].map((size) => (
-                          <option key={size} value={size}>
-                            {size} 项 / 页
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <Button
-                        variant="ghost"
-                        className="icon-button"
-                        icon={ChevronLeft}
-                        aria-label="上一页任务"
-                        disabled={currentPage <= 1}
-                        onClick={() => setPage(currentPage - 1)}
-                      />
-                      <span aria-live="polite">
-                        {currentPage} / {totalPages}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        className="icon-button"
-                        icon={ChevronRight}
-                        aria-label="下一页任务"
-                        disabled={currentPage >= totalPages}
-                        onClick={() => setPage(currentPage + 1)}
-                      />
-                    </div>
+                  <div>
+                    <Button
+                      variant="ghost"
+                      className="icon-button"
+                      icon={ChevronLeft}
+                      aria-label="上一页任务"
+                      disabled={currentPage <= 1}
+                      onClick={() => setPage(currentPage - 1)}
+                    />
+                    <span aria-live="polite">
+                      {currentPage} / {totalPages}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      className="icon-button"
+                      icon={ChevronRight}
+                      aria-label="下一页任务"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setPage(currentPage + 1)}
+                    />
                   </div>
-                </>
-              )}
-            </section>
-            {selectedId &&
-              (selected ? (
+                </div>
+              </>
+            )}
+          </section>
+
+          {selectedId && (
+            <>
+              <div
+                className="drawer-backdrop"
+                aria-hidden="true"
+                onClick={() => navigate('tasks')}
+              />
+              {selected ? (
                 <TaskDetail
                   key={selected.id}
                   task={selected}
                   onUpdated={resource.refresh}
                   onEdit={() => openEditor(undefined, selected)}
+                  onDuplicate={() => openEditor(undefined, undefined, selected)}
                 />
               ) : (
                 <aside className="task-detail panel">
@@ -401,9 +476,10 @@ export function TasksPage() {
                     </Empty>
                   )}
                 </aside>
-              ))}
-          </div>
-        </>
+              )}
+            </>
+          )}
+        </div>
       )}
       {picker && (
         <Dialog title="新建任务" onClose={() => setPicker(false)}>
@@ -423,6 +499,7 @@ export function TasksPage() {
           key={editing.key}
           task={editing.task}
           preset={editing.preset}
+          duplicateFrom={editing.duplicateFrom}
           tasks={tasks}
           accounts={accounts}
           timezone={settings?.timezone || 'Asia/Shanghai'}
@@ -433,6 +510,19 @@ export function TasksPage() {
             clearFilters()
             notify(task.enabled ? '任务已保存并启用' : '任务已保存，可在详情中启用')
             navigate('tasks', { task: task.id })
+          }}
+        />
+      )}
+      {quickRunTask && (
+        <RunConfirmation
+          task={quickRunTask}
+          onClose={() => setQuickRunTask(undefined)}
+          onRefresh={resource.refresh}
+          onRun={(run) => {
+            setQuickRunTask(undefined)
+            resource.refresh()
+            notify('已收到执行记录，可查看逐步动作')
+            navigate('runs', { run: run.id })
           }}
         />
       )}
@@ -449,10 +539,12 @@ function TaskDetail({
   task,
   onUpdated,
   onEdit,
+  onDuplicate,
 }: {
   task: Task
   onUpdated: () => void
   onEdit: () => void
+  onDuplicate: () => void
 }) {
   const { accounts, notify, session } = useWorkbench()
   const account = accounts.find((item) => item.id === task.account_id)
@@ -461,14 +553,38 @@ function TaskDetail({
   const [simulate, setSimulate] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
+
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
   }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !confirmRun && !simulate && !deleting) {
+        if (!document.querySelector('dialog[open]')) {
+          navigate('tasks')
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmRun, simulate, deleting])
+
   const runnable = task.enabled && !!account?.enabled && account.status === 'online'
   return (
     <aside className="task-detail panel" aria-labelledby="task-detail-title">
       <div className="detail-topline">
-        <span>任务详情</span>
+        <div className="inline-actions">
+          <Button
+            variant="ghost"
+            className="detail-back-btn"
+            icon={ArrowLeft}
+            onClick={() => navigate('tasks')}
+          >
+            返回列表
+          </Button>
+          <span className="detail-topline-title">任务详情</span>
+        </div>
         <Button
           variant="ghost"
           className="icon-button"
@@ -569,13 +685,16 @@ function TaskDetail({
         <div className="detail-section detail-metadata">
           <p>
             <span>配置更新</span>
-            <time>{dateTime(task.updated_at)}</time>
+            <time className="tabular">{dateTime(task.updated_at)}</time>
           </p>
           <p>
             <span>下次计划</span>
-            <time>{task.next_run_at ? dateTime(task.next_run_at) : '暂无计划'}</time>
+            <time className="tabular">{task.next_run_at ? dateTime(task.next_run_at) : '暂无计划'}</time>
           </p>
           <div className="detail-bottom-actions">
+            <Button variant="ghost" icon={Copy} onClick={onDuplicate}>
+              复制任务
+            </Button>
             <Button
               variant="ghost"
               className="danger-text"

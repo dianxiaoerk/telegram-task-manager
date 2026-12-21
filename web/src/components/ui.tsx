@@ -1,10 +1,25 @@
-import { cloneElement, isValidElement, useEffect, useId, useRef } from 'react'
+import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
-import { AlertCircle, ArrowRight, Check, CircleDashed, Info, LoaderCircle, X } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowRight,
+  CalendarCheck2,
+  Check,
+  CircleDashed,
+  Copy,
+  Gift,
+  Info,
+  LoaderCircle,
+  MessagesSquare,
+  Radio,
+  Ticket,
+  X,
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ApiError } from '../lib/api'
 import { runLabel, runTone } from '../lib/format'
-import type { Mode, RunStatus } from '../types'
+import type { ActivityKind, Mode, RunStatus, TaskKind } from '../types'
+
 export function Icon({
   icon: Glyph,
   size = 18,
@@ -16,6 +31,34 @@ export function Icon({
 }) {
   return <Glyph size={size} strokeWidth={1.8} aria-hidden="true" className={className} />
 }
+
+export function TaskKindIcon({
+  kind,
+  activity,
+  size = 18,
+}: {
+  kind: TaskKind
+  activity?: ActivityKind
+  size?: number
+}) {
+  const variant = activity ?? kind
+  const glyph =
+    activity === 'giveaway'
+      ? Ticket
+      : activity === 'red_packet'
+        ? Gift
+        : kind === 'sign'
+          ? CalendarCheck2
+          : kind === 'monitor'
+            ? Radio
+            : MessagesSquare
+  return (
+    <span className={`kind-icon kind-${variant}`} aria-hidden="true">
+      <Icon icon={glyph} size={size} />
+    </span>
+  )
+}
+
 export function Button({
   children,
   variant = 'secondary',
@@ -41,29 +84,60 @@ export function Button({
     </button>
   )
 }
+
+export function CopyButton({ value, label = '复制' }: { value: string; label?: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+  return (
+    <button
+      type="button"
+      className={`copy-btn ${copied ? 'copied' : ''}`}
+      onClick={() => {
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(value).then(
+            () => setCopied(true),
+            () => setCopied(false),
+          )
+        }
+      }}
+    >
+      <Icon icon={copied ? Check : Copy} size={13} />
+      {copied ? '已复制' : label}
+    </button>
+  )
+}
+
 export function Badge({
   children,
   tone = 'neutral',
   dot = false,
+  pulse = false,
 }: {
   children: ReactNode
   tone?: string
   dot?: boolean
+  pulse?: boolean
 }) {
   return (
-    <span className={`badge badge-${tone}`}>
+    <span className={`badge badge-${tone} ${pulse ? 'badge-pulse' : ''}`}>
       {dot && <span className="status-dot" aria-hidden="true" />}
       {children}
     </span>
   )
 }
+
 export function RunBadge({ status }: { status: RunStatus }) {
   return (
-    <Badge tone={runTone[status] || 'neutral'} dot>
+    <Badge tone={runTone[status] || 'neutral'} dot pulse={status === 'running'}>
       {runLabel[status] || status}
     </Badge>
   )
 }
+
 export function Environment({ mode }: { mode?: Mode }) {
   return (
     <Badge tone={mode === 'demo' ? 'amber' : 'neutral'} dot>
@@ -71,6 +145,7 @@ export function Environment({ mode }: { mode?: Mode }) {
     </Badge>
   )
 }
+
 export function ErrorNotice({
   error,
   retry,
@@ -103,6 +178,7 @@ export function ErrorNotice({
     </div>
   )
 }
+
 export function Notice({
   children,
   tone = 'info',
@@ -117,6 +193,7 @@ export function Notice({
     </div>
   )
 }
+
 export function Empty({
   icon = CircleDashed,
   title,
@@ -131,7 +208,7 @@ export function Empty({
   return (
     <div className="empty-state">
       <span className="empty-icon">
-        <Icon icon={icon} size={26} />
+        <Icon icon={icon} size={24} />
       </span>
       <h3>{title}</h3>
       <p>{children}</p>
@@ -139,6 +216,7 @@ export function Empty({
     </div>
   )
 }
+
 export function Loading({ slow, label = '正在读取工作台' }: { slow?: boolean; label?: string }) {
   return (
     <div className="loading-state" role="status">
@@ -153,20 +231,25 @@ export function Loading({ slow, label = '正在读取工作台' }: { slow?: bool
     </div>
   )
 }
+
 export function Dialog({
   title,
   eyebrow,
   children,
   onClose,
   wide = false,
+  xl = false,
   closeDisabled = false,
+  className = '',
 }: {
   title: string
   eyebrow?: string
   children: ReactNode
   onClose: () => void
   wide?: boolean
+  xl?: boolean
   closeDisabled?: boolean
+  className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -175,8 +258,11 @@ export function Dialog({
     const previous = document.activeElement as HTMLElement | null
     if (dialog && !dialog.open) {
       dialog.showModal()
-      const target = dialog.querySelector<HTMLElement>('[data-dialog-focus]') ||
-        dialog.querySelector<HTMLElement>('[autofocus], input:not([type="hidden"]), textarea, select')
+      const target =
+        dialog.querySelector<HTMLElement>('[data-dialog-focus]') ||
+        dialog.querySelector<HTMLElement>(
+          '[autofocus], input:not([type="hidden"]), textarea, select',
+        )
       target?.focus({ preventScroll: true })
       dialog.scrollTop = 0
     }
@@ -192,7 +278,7 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      className={`dialog ${wide ? 'dialog-wide' : ''}`}
+      className={`dialog ${xl ? 'dialog-xl' : wide ? 'dialog-wide' : ''} ${className}`}
       onCancel={(event) => {
         event.preventDefault()
         if (!closeDisabled) onClose()
@@ -228,6 +314,7 @@ export function Dialog({
     </dialog>
   )
 }
+
 export function SectionHeading({
   title,
   children,
@@ -247,14 +334,16 @@ export function SectionHeading({
     </div>
   )
 }
+
 export function TextLink({ children, href }: { children: ReactNode; href: string }) {
   return (
     <a className="text-link" href={href}>
       {children}
-      <Icon icon={ArrowRight} size={16} />
+      <Icon icon={ArrowRight} size={15} />
     </a>
   )
 }
+
 export function Field({
   label,
   htmlFor,

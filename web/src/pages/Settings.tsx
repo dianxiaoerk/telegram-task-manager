@@ -3,10 +3,12 @@ import { useWorkbench } from '../context'
 import { AISettings } from '../features/tasks/AISettings'
 import { timezoneLabel } from '../lib/format'
 import { useResource } from '../lib/hooks'
-import { Badge, Empty, ErrorNotice, Icon, Loading, Notice, SectionHeading } from '../components/ui'
+import { Badge, Empty, ErrorNotice, Icon, Loading, SectionHeading } from '../components/ui'
+
 export function SettingsPage() {
   const { session, settings, settingsError, refreshSettings } = useWorkbench()
   const health = useResource<{ status: string; version: string; mode: string }>('/health')
+
   const capabilities = [
     {
       key: 'qr_login' as const,
@@ -38,17 +40,17 @@ export function SettingsPage() {
       key: 'backup' as const,
       title: '备份与恢复',
       icon: HardDrive,
-      description: '当前服务尚未提供网页备份与恢复接口。',
+      description: '当前服务尚未提供网页备份与恢复接口，可通过命令行快照工具操作。',
     },
   ]
+
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>工作空间设置</h1>
-          <p>查看运行环境、Telegram 连接和 AI 答题配置。</p>
+          <p>诊断 AI 答题服务，查看运行环境状态与已开放的系统能力。</p>
         </div>
-        <Badge>只读配置</Badge>
       </div>
       <ErrorNotice error={settingsError} retry={refreshSettings} />
       {!settings ? (
@@ -58,10 +60,15 @@ export function SettingsPage() {
           <Loading />
         )
       ) : (
-        <div className="settings-layout">
+        <div className="settings-stack">
           <AISettings settings={settings} sessionMode={session.mode} stale={!!settingsError} />
+
           <section className="panel settings-panel">
-            <SectionHeading title="运行环境" children="这些信息来自当前连接的服务。" />
+            <SectionHeading
+              title="运行环境与服务状态"
+              children="以下配置由服务端环境变量管理。"
+              action={<Badge>服务端只读</Badge>}
+            />
             <dl className="settings-facts">
               <div>
                 <dt>
@@ -72,6 +79,23 @@ export function SettingsPage() {
                   <Badge tone={settings.mode === 'demo' ? 'amber' : 'blue'}>
                     {settings.mode === 'demo' ? '演示环境 · 虚拟客户端' : '正式环境'}
                   </Badge>
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  <Icon icon={ShieldCheck} />
+                  服务健康状态
+                </dt>
+                <dd>
+                  {health.error ? (
+                    <Badge tone="red">暂时无法确认</Badge>
+                  ) : health.data?.status === 'ok' ? (
+                    <Badge tone="green" dot>
+                      服务正常
+                    </Badge>
+                  ) : (
+                    '正在读取'
+                  )}
                 </dd>
               </div>
               <div>
@@ -108,39 +132,23 @@ export function SettingsPage() {
                 </dt>
                 <dd className="mono">{session.version}</dd>
               </div>
-              <div>
-                <dt>
-                  <Icon icon={ShieldCheck} />
-                  服务健康状态
-                </dt>
-                <dd>
-                  {health.error ? (
-                    '暂时无法确认'
-                  ) : health.data?.status === 'ok' ? (
-                    <Badge tone="green" dot>
-                      服务正常
-                    </Badge>
-                  ) : (
-                    '正在读取'
-                  )}
-                </dd>
-              </div>
             </dl>
             <ErrorNotice error={health.error} retry={health.refresh} />
             <div className="settings-note">
-              配置由服务端管理。当前 API 提供配置读取，不提供在线修改。
+              登录采用同源 HttpOnly 会话与 CSRF 令牌保护；密钥和凭据仅保存在服务端，不暴露于网页。
             </div>
           </section>
-          <div className="settings-capabilities">
+
+          <div className="settings-capabilities-grid">
             <section className="panel settings-panel">
-              <SectionHeading title="当前可用" children="仅列出服务声明已开放的能力。" />
+              <SectionHeading title="当前可用" children="服务端已声明开放的能力。" />
               <div className="capability-list">
                 {capabilities
                   .filter((item) => settings.capabilities[item.key])
                   .map((item) => (
                     <div className="capability" key={item.key}>
                       <span className="capability-icon">
-                        <Icon icon={item.icon} size={21} />
+                        <Icon icon={item.icon} size={19} />
                       </span>
                       <div>
                         <h3>{item.title}</h3>
@@ -152,14 +160,14 @@ export function SettingsPage() {
               </div>
             </section>
             <section className="panel settings-panel future-panel">
-              <SectionHeading title="后续能力" children="当前环境未开放，按服务能力逐步接入。" />
+              <SectionHeading title="后续能力" children="当前环境未开放，按版本规划逐步接入。" />
               <div className="capability-list">
                 {capabilities
                   .filter((item) => !settings.capabilities[item.key])
                   .map((item) => (
                     <div className="capability" key={item.key}>
                       <span className="capability-icon">
-                        <Icon icon={item.icon} size={21} />
+                        <Icon icon={item.icon} size={19} />
                       </span>
                       <div>
                         <h3>{item.title}</h3>
@@ -173,9 +181,6 @@ export function SettingsPage() {
           </div>
         </div>
       )}
-      <div className="settings-footer">
-        <Notice>登录使用同源会话，写入操作由 CSRF 令牌保护。账号与密钥配置在服务端管理。</Notice>
-      </div>
     </>
   )
 }

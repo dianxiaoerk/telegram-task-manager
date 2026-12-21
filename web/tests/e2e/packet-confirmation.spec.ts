@@ -41,6 +41,7 @@ test('AI 普通题按任务启用，修改领取按钮不清除答题方式，�
   })
   await page.route('**/api/runs/pending-apps', (route) => route.fulfill({ json: { items: [] } }))
   await page.reload()
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
   await page.getByRole('button', { name: '群组抢红包', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: /学习打卡群/ }).click()

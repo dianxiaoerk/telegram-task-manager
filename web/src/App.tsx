@@ -4,24 +4,32 @@ import {
   Activity,
   ArrowRight,
   ChevronRight,
-  Ellipsis,
+  CircleAlert,
   LayoutGrid,
   ListChecks,
   LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pause,
+  Play,
+  Search,
   Settings2,
   ShieldCheck,
+  Sun,
   UsersRound,
   X,
 } from 'lucide-react'
 import { Workbench } from './context'
 import { ApiError, request, setCsrfToken } from './lib/api'
-import { initial } from './lib/format'
-import { useMutation, useResource, useRoute } from './lib/hooks'
+import { initial, timeOnly } from './lib/format'
+import { navigate, useMutation, useResource, useRoute, useSyncStatus } from './lib/hooks'
 import type { Page } from './lib/hooks'
-import type { Account, Items, Session, Settings } from './types'
+import { useTheme } from './lib/theme'
+import type { Theme } from './lib/theme'
+import type { Account, Items, Overview, Session, Settings } from './types'
 import {
   Button,
-  Dialog,
   Empty,
   Environment,
   ErrorNotice,
@@ -29,23 +37,25 @@ import {
   Icon,
   Loading,
   Notice,
+  TaskKindIcon,
 } from './components/ui'
+import { CommandPalette } from './components/CommandPalette'
 import { OverviewPage } from './pages/Overview'
 import { TasksPage } from './pages/Tasks'
 import { AccountsPage } from './pages/Accounts'
 import { RunsPage } from './pages/Runs'
 import { SettingsPage } from './pages/Settings'
 import { presetNames, presets } from './features/tasks/presets'
-import { presetIcons } from './features/tasks/TaskPresets'
 import { PendingApps } from './features/runs/MiniApps'
 
 const nav = [
   { page: 'overview' as Page, name: '工作概览', short: '概览', icon: LayoutGrid },
   { page: 'tasks' as Page, name: '任务中心', short: '任务', icon: ListChecks },
-  { page: 'accounts' as Page, name: '账号管理', short: '账号', icon: UsersRound },
   { page: 'runs' as Page, name: '运行记录', short: '记录', icon: Activity },
+  { page: 'accounts' as Page, name: '账号管理', short: '账号', icon: UsersRound },
   { page: 'settings' as Page, name: '工作空间设置', short: '设置', icon: Settings2 },
 ]
+
 function Brand() {
   return (
     <span className="brand">
@@ -54,7 +64,7 @@ function Brand() {
         <span />
         <span />
       </span>
-      <span>
+      <span className="brand-text">
         <strong>
           序<span className="brand-dot">.</span>
         </strong>
@@ -69,12 +79,15 @@ export default function App() {
   const [session, setSession] = useState<Session>()
   const [expired, setExpired] = useState(false)
   const logout = useMutation()
+  const { theme, toggleTheme } = useTheme()
+
   useEffect(() => {
     if (resource.data) {
       setSession(resource.data)
       setCsrfToken(resource.data.csrf_token)
     }
   }, [resource.data])
+
   useEffect(() => {
     const unauthorized = () => {
       setExpired(true)
@@ -84,11 +97,13 @@ export default function App() {
     window.addEventListener('workbench:unauthorized', unauthorized)
     return () => window.removeEventListener('workbench:unauthorized', unauthorized)
   }, [])
+
   const authenticated = (data: Session) => {
     setCsrfToken(data.csrf_token)
     setSession(data)
     setExpired(false)
   }
+
   if (!session?.authenticated)
     return (
       <Login
@@ -96,13 +111,18 @@ export default function App() {
         loading={!session && resource.loading}
         error={resource.error}
         expired={expired}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onRetry={resource.refresh}
         onAuthenticated={authenticated}
       />
     )
+
   return (
     <Workspace
       session={session}
+      theme={theme}
+      onToggleTheme={toggleTheme}
       logoutBusy={logout.busy}
       logoutError={logout.error}
       onLogout={() =>
@@ -117,11 +137,14 @@ export default function App() {
     />
   )
 }
+
 function Login({
   session,
   loading,
   error,
   expired,
+  theme,
+  onToggleTheme,
   onRetry,
   onAuthenticated,
 }: {
@@ -129,6 +152,8 @@ function Login({
   loading: boolean
   error?: ApiError
   expired: boolean
+  theme: Theme
+  onToggleTheme: () => void
   onRetry: () => void
   onAuthenticated: (session: Session) => void
 }) {
@@ -137,6 +162,7 @@ function Login({
   const [admin, setAdmin] = useState(false)
   const mutation = useMutation()
   const demo = session?.mode === 'demo'
+
   const login = (path: string, body?: unknown) =>
     void mutation.run(
       async (signal) => {
@@ -156,11 +182,21 @@ function Login({
         },
       },
     )
+
   return (
     <div className="login-page">
       <header className="login-top">
         <Brand />
-        <Environment mode={session?.mode} />
+        <div className="login-top-right">
+          <Environment mode={session?.mode} />
+          <Button
+            variant="ghost"
+            className="topbar-icon-btn"
+            icon={theme === 'dark' ? Sun : Moon}
+            aria-label={theme === 'dark' ? '切换浅色主题' : '切换暗色主题'}
+            onClick={onToggleTheme}
+          />
+        </div>
       </header>
       <main className="login-layout">
         <section className="login-intro">
@@ -168,18 +204,25 @@ function Login({
             <span>Telegram</span> 任务工作台
           </h1>
           <p className="login-description">
-            登录后选择账号和群组，从预设开始配置。
+            多账号统一编排定时签到、红包抽奖追踪与自动回复，每一次动作均可预演、可确认、可追溯。
           </p>
           <div className="login-features">
             {presetNames.map((preset) => (
-              <div key={preset}>
-                <span>
-                  <Icon icon={presetIcons[preset]} size={22} />
-                </span>
-                <p>
+              <div key={preset} className="login-feature-card">
+                <TaskKindIcon
+                  kind={preset === 'sign' ? 'sign' : preset === 'reply' ? 'reply' : 'monitor'}
+                  activity={
+                    preset === 'packet'
+                      ? 'red_packet'
+                      : preset === 'giveaway'
+                        ? 'giveaway'
+                        : undefined
+                  }
+                />
+                <div>
                   <strong>{presets[preset].title}</strong>
                   <small>{presets[preset].description}</small>
-                </p>
+                </div>
               </div>
             ))}
           </div>
@@ -189,7 +232,7 @@ function Login({
             <h2 id="login-title">{demo ? '体验工作台' : '管理员登录'}</h2>
             <p>
               {demo
-                ? '在演示账号上测试任务配置。'
+                ? '在隔离演示账号上测试任务配置与执行流程。'
                 : '使用工作台的管理员账号和密码登录。'}
             </p>
           </div>
@@ -277,42 +320,92 @@ function Login({
     </div>
   )
 }
+
+function readSidebarCollapsed() {
+  try {
+    return window.localStorage.getItem('tgm-sidebar-collapsed') === '1'
+  } catch {
+    return false
+  }
+}
+
 function Workspace({
   session,
+  theme,
+  onToggleTheme,
   logoutBusy,
   logoutError,
   onLogout,
 }: {
   session: Session
+  theme: Theme
+  onToggleTheme: () => void
   logoutBusy: boolean
   logoutError?: ApiError
   onLogout: () => void
 }) {
   const accounts = useResource<Items<Account>>('/accounts')
   const settings = useResource<Settings>('/settings', false)
+  const overviewStats = useResource<Overview>('/overview')
   const route = useRoute()
-  const [more, setMore] = useState(false)
+  const sync = useSyncStatus()
+  const [selectedAccountId, setSelectedAccountId] = useState('')
+  const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
+  const [commandOpen, setCommandOpen] = useState(false)
   const [toast, setToast] = useState('')
   const main = useRef<HTMLElement>(null)
+
+  const accountItems = accounts.data?.items ?? []
   const current = nav.find((item) => item.page === route.page)
   const online = accounts.data?.items.filter(
     (account) => account.enabled && account.status === 'online',
   ).length
+  const errorAccounts = accountItems.filter((account) => account.enabled && account.status === 'error').length
+  const attentionRuns = overviewStats.data?.stats.attention_runs ?? 0
+  const totalAlerts = errorAccounts + attentionRuns
+
+  useEffect(() => {
+    if (selectedAccountId && accounts.data && !accountItems.some((a) => a.id === selectedAccountId)) {
+      setSelectedAccountId('')
+    }
+  }, [selectedAccountId, accounts.data, accountItems])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('tgm-sidebar-collapsed', collapsed ? '1' : '0')
+    } catch {
+      /* ignore */
+    }
+  }, [collapsed])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   useEffect(() => {
     main.current?.focus({ preventScroll: true })
     window.scrollTo({ top: 0, behavior: 'instant' })
     document.title = `${current?.name || '未找到页面'} · 序`
   }, [route.page])
+
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(''), 5000)
     return () => clearTimeout(timer)
   }, [toast])
+
   return (
     <Workbench.Provider
       value={{
         session,
-        accounts: accounts.data?.items ?? [],
+        accounts: accountItems,
         accountsError: accounts.error,
         accountsLoading: accounts.loading,
         refreshAccounts: accounts.refresh,
@@ -320,9 +413,14 @@ function Workspace({
         settingsError: settings.error,
         refreshSettings: settings.refresh,
         notify: setToast,
+        selectedAccountId,
+        setSelectedAccountId,
+        theme,
+        toggleTheme: onToggleTheme,
+        openCommandPalette: () => setCommandOpen(true),
       }}
     >
-      <div className="app-shell">
+      <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
         <a
           className="skip-link"
           href="#main-content"
@@ -334,27 +432,42 @@ function Workspace({
           跳至主要内容
         </a>
         <aside className="sidebar">
-          <a href="#/overview" aria-label="序，返回概览" className="brand-link">
-            <Brand />
-          </a>
+          <div className="sidebar-top">
+            <a href="#/overview" aria-label="序，返回概览" className="brand-link">
+              <Brand />
+            </a>
+            <Button
+              variant="ghost"
+              className="sidebar-collapse-btn"
+              icon={collapsed ? PanelLeftOpen : PanelLeftClose}
+              aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+              title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+              onClick={() => setCollapsed((value) => !value)}
+            />
+          </div>
           <nav className="desktop-nav" aria-label="主导航">
             {nav.map((item) => (
               <a
                 key={item.page}
                 href={`#/${item.page}`}
+                title={collapsed ? item.name : undefined}
                 className={route.page === item.page ? 'active' : ''}
                 aria-current={route.page === item.page ? 'page' : undefined}
               >
-                <Icon icon={item.icon} size={20} />
+                <Icon icon={item.icon} size={19} />
                 <span>{item.name}</span>
               </a>
             ))}
           </nav>
           <div className="sidebar-bottom">
-            <div className="workspace-health">
+            <div className="workspace-health" title={online !== undefined ? `${online} 个账号在线` : undefined}>
               <span
                 className={
-                  accounts.error ? 'health-dot error' : online ? 'health-dot' : 'health-dot neutral'
+                  accounts.error || errorAccounts > 0
+                    ? 'health-dot error'
+                    : online
+                      ? 'health-dot'
+                      : 'health-dot neutral'
                 }
               />
               <div>
@@ -369,7 +482,9 @@ function Workspace({
               </div>
             </div>
             <div className="sidebar-user">
-              <span className="user-avatar">{initial(session.user?.username || 'admin')}</span>
+              <span className="user-avatar" aria-hidden="true">
+                {initial(session.user?.username || 'admin')}
+              </span>
               <div>
                 <strong>{session.user?.username || '管理员'}</strong>
                 <small>管理员</small>
@@ -379,6 +494,7 @@ function Workspace({
                 className="icon-button"
                 icon={LogOut}
                 aria-label="退出登录"
+                title="退出登录"
                 busy={logoutBusy}
                 onClick={onLogout}
               />
@@ -387,7 +503,7 @@ function Workspace({
         </aside>
         <div className="main-shell">
           <header className="topbar">
-            <div className="topbar-breadcrumb">
+            <div className="topbar-left">
               <span className="mobile-brand">
                 <Brand />
               </span>
@@ -396,22 +512,88 @@ function Workspace({
                 <Icon icon={ChevronRight} size={14} />
                 <strong>{current?.name || '未找到页面'}</strong>
               </span>
+              {accountItems.length > 0 && (
+                <div className="account-switcher">
+                  <Icon icon={UsersRound} size={14} className="account-switcher-icon" />
+                  <select
+                    aria-label="全局账号筛选"
+                    className={selectedAccountId ? 'is-filtered' : ''}
+                    value={selectedAccountId}
+                    onChange={(event) => setSelectedAccountId(event.target.value)}
+                  >
+                    <option value="">全部账号</option>
+                    {accountItems.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                        {!account.enabled
+                          ? ' · 停用'
+                          : account.status !== 'online'
+                            ? ' · 离线'
+                            : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
             <div className="topbar-right">
-              <span className="today-label">
-                {new Intl.DateTimeFormat('zh-CN', {
-                  month: 'long',
-                  day: 'numeric',
-                  weekday: 'short',
-                }).format(new Date())}
-              </span>
-              <Environment mode={session.mode} />
-              <span
-                className="topbar-avatar"
-                aria-label={`当前用户 ${session.user?.username || '管理员'}`}
+              <button
+                type="button"
+                className="cmd-trigger"
+                aria-label="打开快捷命令"
+                onClick={() => setCommandOpen(true)}
               >
-                {initial(session.user?.username || 'admin')}
-              </span>
+                <Icon icon={Search} size={15} />
+                <span>快捷搜索</span>
+                <kbd>⌘K</kbd>
+              </button>
+              {totalAlerts > 0 && (
+                <button
+                  type="button"
+                  className="alert-pill"
+                  onClick={() =>
+                    navigate(attentionRuns > 0 ? 'runs' : 'accounts', attentionRuns > 0 ? { status: 'attention' } : undefined)
+                  }
+                >
+                  <Icon icon={CircleAlert} size={14} />
+                  <span className="tabular">{totalAlerts}</span>
+                  <span className="alert-pill-text">项需关注</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`sync-pill ${sync.paused ? 'is-paused' : ''}`}
+                aria-label={sync.paused ? '已暂停同步，点击恢复' : '自动同步中，点击暂停'}
+                title={sync.paused ? '点击恢复每 4 秒同步' : '每 4 秒同步，点击暂停'}
+                onClick={sync.togglePaused}
+              >
+                <span className="sync-dot" aria-hidden="true" />
+                <Icon icon={sync.paused ? Play : Pause} size={12} />
+                <span className="sync-pill-text">
+                  {sync.paused
+                    ? '已暂停'
+                    : sync.lastSyncedAt
+                      ? `同步 ${timeOnly(sync.lastSyncedAt.toISOString(), true)}`
+                      : '同步中'}
+                </span>
+              </button>
+              <Button
+                variant="ghost"
+                className="topbar-icon-btn"
+                icon={theme === 'dark' ? Sun : Moon}
+                aria-label={theme === 'dark' ? '切换浅色主题' : '切换暗色主题'}
+                title={theme === 'dark' ? '切换浅色主题' : '切换暗色主题'}
+                onClick={onToggleTheme}
+              />
+              <Environment mode={session.mode} />
+              <Button
+                variant="ghost"
+                className="topbar-icon-btn mobile-only-btn"
+                icon={LogOut}
+                aria-label="退出登录"
+                busy={logoutBusy}
+                onClick={onLogout}
+              />
             </div>
           </header>
           <main className="main-content" id="main-content" tabIndex={-1} ref={main}>
@@ -444,59 +626,33 @@ function Workspace({
             <span>序 · Telegram 工作台</span>
             <span>
               {session.mode === 'demo'
-                ? '演示环境 · 所有操作仅使用虚拟客户端'
+                ? '演示环境 · 虚拟客户端'
                 : `版本 ${session.version}`}
             </span>
           </footer>
         </div>
         <nav className="mobile-nav" aria-label="移动端主导航">
-          {nav.slice(0, 3).map((item) => (
+          {nav.map((item) => (
             <a
               href={`#/${item.page}`}
               key={item.page}
               aria-current={route.page === item.page ? 'page' : undefined}
               className={route.page === item.page ? 'active' : ''}
             >
-              <Icon icon={item.icon} size={22} />
+              <Icon icon={item.icon} size={20} />
               <span>{item.short}</span>
             </a>
           ))}
-          <button
-            type="button"
-            onClick={() => setMore(true)}
-            aria-haspopup="dialog"
-            aria-expanded={more}
-            className={route.page === 'runs' || route.page === 'settings' ? 'active' : ''}
-          >
-            <Icon icon={Ellipsis} size={22} />
-            <span>更多</span>
-          </button>
         </nav>
-        {more && (
-          <Dialog title="更多工作空间功能" onClose={() => setMore(false)}>
-            <div className="more-menu">
-              {nav.slice(3).map((item) => (
-                <a
-                  key={item.page}
-                  href={`#/${item.page}`}
-                  onClick={() => setMore(false)}
-                  aria-current={route.page === item.page ? 'page' : undefined}
-                >
-                  <Icon icon={item.icon} size={21} />
-                  <span>{item.name}</span>
-                  <Icon icon={ChevronRight} size={18} />
-                </a>
-              ))}
-              <div className="more-environment">
-                <Environment mode={session.mode} />
-                <span>{session.user?.username || '管理员'}</span>
-              </div>
-              <ErrorNotice error={logoutError} />
-              <Button icon={LogOut} busy={logoutBusy} onClick={onLogout}>
-                退出登录
-              </Button>
-            </div>
-          </Dialog>
+        {commandOpen && (
+          <CommandPalette
+            accounts={accountItems}
+            selectedAccountId={selectedAccountId}
+            onSelectAccount={setSelectedAccountId}
+            theme={theme}
+            onToggleTheme={onToggleTheme}
+            onClose={() => setCommandOpen(false)}
+          />
         )}
         {toast && (
           <div className="toast" role="status">
@@ -517,6 +673,7 @@ function Workspace({
     </Workbench.Provider>
   )
 }
+
 export class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() {

@@ -1,17 +1,21 @@
 .sign-sequence {
   container-type: inline-size;
-  margin: -6px 0 16px;
+  margin: -4px 0 16px;
 }
+
 .batch-hint {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
+
 .sign-sequence .field {
   margin: 0;
 }
+
 .sign-sequence textarea {
   display: block;
 }
+
 .sign-overview,
 .sign-overview label,
 .sign-replace,
@@ -22,18 +26,21 @@
   align-items: center;
   gap: 8px;
 }
+
 .sign-overview,
 .sign-actions {
   flex-wrap: wrap;
 }
+
 .sign-overview {
   justify-content: space-between;
   row-gap: 0;
   margin-bottom: 8px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
 .sign-overview label,
 .sign-replace {
   min-height: 44px;
@@ -41,23 +48,28 @@
   color: var(--ink);
   cursor: pointer;
 }
+
 .sign-overview input,
 .sign-replace input {
   margin: 0;
 }
+
 .sign-sequence > .field-hint {
-  margin: 0 0 4px;
-  font-size: 13px;
+  margin: 0 0 6px;
+  font-size: var(--text-sm);
 }
+
 .sign-content {
   position: relative;
 }
+
 .sign-content:has(.sign-message-actions) label {
   display: flex;
   align-items: center;
   min-height: 44px;
   margin: 0 132px 3px 0;
 }
+
 .sign-message-actions {
   position: absolute;
   top: 0;
@@ -65,99 +77,124 @@
   gap: 0;
   color: var(--muted);
 }
+
 .sign-message-actions .button:hover:not(:disabled) {
-  color: var(--blue);
+  color: var(--blue-text);
   background: var(--blue-light);
 }
+
 .sign-message-actions .danger-text:hover:not(:disabled) {
   background: var(--red-light);
 }
+
 .sign-delay {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
   align-items: end;
-  gap: 6px 18px;
-  margin: 10px 0 4px;
-  padding: 8px 12px;
-  background: var(--canvas);
-  border-radius: 9px;
+  gap: 6px 16px;
+  margin: 10px 0 6px;
+  padding: 9px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
+
 .sign-delay label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
+
 .sign-delay span {
   gap: 5px;
 }
+
 .sign-delay svg {
   color: var(--blue);
 }
+
 .sign-delay input {
   font-variant-numeric: tabular-nums;
   padding-inline: 9px;
 }
+
 .sign-delay .field-error {
   grid-column: 1 / -1;
   margin: 0;
 }
+
 .sign-delay + .sign-content:not(:has(.sign-message-actions)) {
-  margin-top: 14px;
+  margin-top: 12px;
 }
+
 .sign-sequence .example-choices {
   margin: 8px 0 0;
 }
+
 .sign-actions,
 .sign-batch {
-  margin-top: 14px;
+  margin-top: 12px;
 }
+
 .sign-actions .button {
   padding-inline: 12px;
   gap: 6px;
 }
+
 .sign-actions .button-secondary:first-child {
-  color: var(--blue);
+  color: var(--blue-text);
 }
+
 .sign-batch {
   border: 1px solid var(--line);
   padding: 14px;
-  border-radius: 10px;
-  background: var(--canvas);
-  font-size: 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  font-size: var(--text-sm);
 }
+
 .sign-batch .sign-delay {
   margin-top: 4px;
   padding: 0;
+  border: 0;
+  background: transparent;
 }
+
 .sign-actions + .field-hint,
 .sign-batch + .field-hint {
   margin-top: 8px;
 }
+
 @container (max-width: 530px) {
   .sign-delay {
     column-gap: 10px;
     padding: 10px;
   }
+
   .sign-delay label {
     grid-template-columns: minmax(0, 1fr);
   }
+
   .sign-actions .button {
     padding-inline: 8px;
     gap: 4px;
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
 }
+
 @container (max-width: 350px) {
   .sign-delay svg {
     display: none;
   }
+
   .sign-delay {
-    font-size: 12px;
+    font-size: var(--text-xs);
     padding-inline: 7px;
   }
+
   .sign-actions .button {
     flex: 1 0 auto;
   }

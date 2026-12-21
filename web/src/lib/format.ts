@@ -1,4 +1,5 @@
 import type { ActivityKind, RunStatus, Step, TaskKind } from '../types'
+
 export const kindLabel: Record<TaskKind, string> = {
   sign: '定时签到',
   monitor: '消息监听',
@@ -19,7 +20,7 @@ export const runLabel: Record<RunStatus, string> = {
 }
 export const runTone: Record<RunStatus, string> = {
   queued: 'neutral',
-  running: 'blue',
+  running: 'sky',
   submitted: 'blue',
   succeeded: 'green',
   failed: 'red',
@@ -63,16 +64,30 @@ export function dateTime(value?: string | null, options: Intl.DateTimeFormatOpti
     ...options,
   }).format(date)
 }
-export function timeOnly(value?: string | null) {
+
+export function timeOnly(value?: string | null, includeSeconds = false) {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return '—'
   return new Intl.DateTimeFormat('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
+    ...(includeSeconds ? { second: '2-digit' } : {}),
     hour12: false,
   }).format(date)
 }
+
+export function durationLabel(start?: string | null, end?: string | null) {
+  if (!start || !end) return ''
+  const ms = Date.parse(end) - Date.parse(start)
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  if (ms < 1000) return `${ms} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} 秒`
+  const mins = Math.floor(ms / 60_000)
+  const secs = Math.round((ms % 60_000) / 1000)
+  return secs ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`
+}
+
 export function stepLabel(step: Step) {
   if ('choices' in step) return `随机发送其中一条\n${step.choices.join('\n')}`
   if (step.type === 'wait')
@@ -82,12 +97,14 @@ export function stepLabel(step: Step) {
   if (step.type === 'click' && step.packet) return `处理入口「${step.text}」`
   return `${step.type === 'send' ? '发送' : '点击按钮'}「${step.text}」`
 }
+
 export function lines(text: string) {
   return text
     .split(String.fromCharCode(10))
     .map((value) => value.trim())
     .filter(Boolean)
 }
+
 export function initial(name: string) {
   return [...name.trim()][0]?.toUpperCase() || 'T'
 }

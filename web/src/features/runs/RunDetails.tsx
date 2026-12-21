@@ -1,13 +1,22 @@
 import { useState } from 'react'
-import { Check, Clock3, ExternalLink, MessageSquare, MousePointer2, Square } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  Clock3,
+  ExternalLink,
+  MessageSquare,
+  MousePointer2,
+  Square,
+} from 'lucide-react'
 import { useWorkbench } from '../../context'
 import { endpointId, request } from '../../lib/api'
-import { activityLabel, dateTime, kindLabel, triggerLabel } from '../../lib/format'
+import { activityLabel, dateTime, durationLabel, kindLabel, triggerLabel } from '../../lib/format'
 import { useMutation, useResource } from '../../lib/hooks'
 import type { AppPrompt, Run, RunDetail, RunStatus } from '../../types'
 import {
   Badge,
   Button,
+  CopyButton,
   Dialog,
   ErrorNotice,
   Icon,
@@ -26,6 +35,7 @@ const actionLabel: Record<string, string> = {
   retract: '撤回消息',
   delete: '撤回消息',
 }
+
 const actionStatus: Record<string, string> = {
   queued: '排队中',
   sending: '发送意图已记录',
@@ -37,6 +47,7 @@ const actionStatus: Record<string, string> = {
   unknown: '结果未知',
   done: '已完成',
 }
+
 export function RunDetails({
   runId,
   onClose,
@@ -53,6 +64,8 @@ export function RunDetails({
   const { notify } = useWorkbench()
   const run = resource.data?.run
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const totalDuration = run ? durationLabel(run.started_at || run.created_at, run.finished_at) : ''
+
   return (
     <Dialog
       title="执行详情"
@@ -72,6 +85,7 @@ export function RunDetails({
             <div className="run-detail-status">
               <RunBadge status={run.status} />
               <Badge>{triggerLabel[run.trigger]}</Badge>
+              {totalDuration && <Badge>耗时 {totalDuration}</Badge>}
               <span>任务版本 {run.task_revision}</span>
             </div>
             <dl className="run-facts">
@@ -107,15 +121,14 @@ export function RunDetails({
               )}
               <div>
                 <dt>创建时间</dt>
-                <dd>{dateTime(run.created_at, { second: '2-digit' })}</dd>
+                <dd className="tabular">{dateTime(run.created_at, { second: '2-digit' })}</dd>
               </div>
               <div>
-                <dt>开始时间</dt>
-                <dd>{dateTime(run.started_at, { second: '2-digit' })}</dd>
-              </div>
-              <div>
-                <dt>结束时间</dt>
-                <dd>{dateTime(run.finished_at, { second: '2-digit' })}</dd>
+                <dt>开始 / 结束时间</dt>
+                <dd className="tabular">
+                  {dateTime(run.started_at, { second: '2-digit' })} →{' '}
+                  {dateTime(run.finished_at, { second: '2-digit' })}
+                </dd>
               </div>
             </dl>
             {prompt && !confirmCancel && (
@@ -162,60 +175,88 @@ export function RunDetails({
             <div className="section-heading">
               <div>
                 <h3>逐步动作</h3>
-                <p>按执行顺序查看发送、等待和点击的结果。</p>
+                <p>按执行顺序查看发送、等待和点击的结果与耗时。</p>
               </div>
               <Badge>{resource.data?.actions.length ?? 0} 个动作</Badge>
             </div>
             {resource.data?.actions.length ? (
               <ol className="action-timeline">
-                {resource.data.actions.map((action) => (
-                  <li key={action.id}>
-                    <span
-                      className={`action-marker ${action.status === 'failed' || action.status === 'unknown' ? 'attention' : ''}`}
-                    >
-                      <Icon
-                        icon={
-                          action.type === 'wait'
-                            ? Clock3
-                            : action.type === 'click'
-                              ? MousePointer2
-                              : action.status === 'succeeded'
-                                ? Check
-                                : MessageSquare
-                        }
-                        size={16}
-                      />
-                    </span>
-                    <div>
-                      <div className="action-title">
-                        <strong>
-                          {action.step_index + 1}. {actionLabel[action.type] || action.type}
-                        </strong>
-                        <Badge
-                          tone={
-                            action.status === 'failed'
-                              ? 'red'
-                              : action.status === 'unknown'
-                                ? 'amber'
-                                : action.status === 'submitted'
-                                  ? 'blue'
-                                  : 'neutral'
+                {resource.data.actions.map((action) => {
+                  const elapsed = durationLabel(action.created_at, action.finished_at)
+                  return (
+                    <li key={action.id}>
+                      <span
+                        className={`action-marker ${
+                          action.status === 'failed'
+                            ? 'failed'
+                            : action.status === 'unknown'
+                              ? 'attention'
+                              : ''
+                        }`}
+                      >
+                        <Icon
+                          icon={
+                            action.type === 'wait'
+                              ? Clock3
+                              : action.type === 'click'
+                                ? MousePointer2
+                                : action.status === 'succeeded'
+                                  ? Check
+                                  : MessageSquare
                           }
-                        >
-                          {action.status === 'sending' && action.type === 'wait'
-                            ? '等待中'
-                            : actionStatus[action.status] || action.status}
-                        </Badge>
+                          size={15}
+                        />
+                      </span>
+                      <div>
+                        <div className="action-title">
+                          <strong>
+                            {action.step_index + 1}. {actionLabel[action.type] || action.type}
+                          </strong>
+                          <Badge
+                            dot
+                            pulse={action.status === 'running' || action.status === 'sending'}
+                            tone={
+                              action.status === 'failed'
+                                ? 'red'
+                                : action.status === 'unknown'
+                                  ? 'amber'
+                                  : action.status === 'running' || action.status === 'sending'
+                                    ? 'sky'
+                                    : action.status === 'submitted'
+                                      ? 'blue'
+                                      : action.status === 'succeeded' || action.status === 'done'
+                                        ? 'green'
+                                        : 'neutral'
+                            }
+                          >
+                            {action.status === 'sending' && action.type === 'wait'
+                              ? '等待中'
+                              : actionStatus[action.status] || action.status}
+                          </Badge>
+                        </div>
+                        <p className="action-reason">{action.reason || '已按步骤处理'}</p>
+                        <div className="action-meta">
+                          <span>{dateTime(action.created_at, { second: '2-digit' })}</span>
+                          {elapsed && <span>· 耗时 {elapsed}</span>}
+                          {action.message_id != null && <span>· 消息 #{action.message_id}</span>}
+                        </div>
+                        <details className="tech-details">
+                          <summary>
+                            技术详情
+                            <Icon icon={ChevronDown} size={14} />
+                          </summary>
+                          <div className="tech-details-body">
+                            <span className="mono">
+                              动作 ID · {action.id}
+                              {action.message_id != null ? ` · 消息 ID ${action.message_id}` : ''}
+                            </span>
+                            <CopyButton value={action.id} label="复制 ID" />
+                          </div>
+                        </details>
                       </div>
-                      <p>{action.reason || '没有补充信息'}</p>
-                      <small>
-                        {dateTime(action.created_at, { second: '2-digit' })}
-                        {action.message_id != null ? ` · 消息 ID ${action.message_id}` : ''}
-                      </small>
-                      <p className="record-id mono">动作 ID · {action.id}</p>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  )
+                })}
               </ol>
             ) : (
               <p className="field-hint">尚无动作记录。排队或取消的执行可能没有发出动作。</p>
@@ -223,7 +264,10 @@ export function RunDetails({
             {resource.data?.retractions?.map((item) => (
               <RetractionReceipt item={item} key={item.message_id} />
             ))}
-            <p className="record-id mono">执行 ID · {run.id}</p>
+            <div className="record-id-bar">
+              <span className="mono">执行 ID · {run.id}</span>
+              <CopyButton value={run.id} label="复制执行 ID" />
+            </div>
             {confirmCancel && (
               <Notice tone="warning">
                 <p>将取消尚未发出的后续动作。已在网络中的操作会如实保留结果。</p>

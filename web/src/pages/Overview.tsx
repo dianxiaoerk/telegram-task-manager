@@ -2,10 +2,10 @@ import {
   Activity,
   ArrowUpRight,
   CalendarClock,
-  CheckCheck,
   ChevronRight,
   CircleAlert,
   Clock3,
+  Filter,
   Layers3,
   Plus,
   ShieldCheck,
@@ -23,26 +23,52 @@ import {
   ErrorNotice,
   Icon,
   Loading,
-  Notice,
   RunBadge,
   SectionHeading,
+  TaskKindIcon,
   TextLink,
 } from '../components/ui'
+
 export function OverviewPage() {
   const resource = useResource<Overview>('/overview')
-  const { session, accounts } = useWorkbench()
+  const { session, accounts, selectedAccountId = '', setSelectedAccountId } = useWorkbench()
   const data = resource.data
+  const selectedAccount = accounts.find((account) => account.id === selectedAccountId)
+  const errorAccounts = accounts.filter((account) => account.enabled && account.status === 'error')
+  const recentRuns = data
+    ? selectedAccountId
+      ? data.recent_runs.filter((run) => run.account_id === selectedAccountId)
+      : data.recent_runs
+    : []
+  const upcoming = data
+    ? selectedAccountId
+      ? data.upcoming.filter((task) => task.account_id === selectedAccountId)
+      : data.upcoming
+    : []
+  const needsAttention = (data?.stats.attention_runs ?? 0) > 0 || errorAccounts.length > 0
+
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>工作概览</h1>
-          <p>查看账号连接、今日执行和接下来的签到计划。</p>
+          <p>实时掌握账号连接、今日执行与定时签到计划。</p>
         </div>
         <Button variant="primary" icon={Plus} onClick={() => navigate('tasks', { new: '1' })}>
           新建任务
         </Button>
       </div>
+      {selectedAccount && setSelectedAccountId && (
+        <div className="account-filter-banner">
+          <span>
+            <Icon icon={Filter} size={15} />
+            当前按账号筛选：<strong>{selectedAccount.name}</strong>（上方指标为工作空间总览，下方列表已按此账号聚焦）
+          </span>
+          <Button variant="ghost" className="button-sm" onClick={() => setSelectedAccountId('')}>
+            查看全部账号
+          </Button>
+        </div>
+      )}
       <ErrorNotice error={resource.error} retry={resource.refresh} />
       {!data ? (
         resource.loading ? (
@@ -54,66 +80,114 @@ export function OverviewPage() {
         )
       ) : (
         <>
-          <section className="metrics-strip" aria-label="工作台统计">
-            {[
-              {
-                label: '全部任务',
-                value: data.stats.total_tasks,
-                icon: Layers3,
-                detail: `${data.stats.enabled_tasks} 项已启用`,
-                tone: 'blue',
-              },
-              {
-                label: '在线账号',
-                value: data.stats.online_accounts,
-                icon: UsersRound,
-                detail: '可用的执行连接',
-                tone: 'green',
-              },
-              {
-                label: '今日执行',
-                value: data.stats.today_runs,
-                icon: Activity,
-                detail: '含手动、定时和消息触发',
-                tone: 'blue',
-              },
-              {
-                label: '需要关注',
-                value: data.stats.attention_runs,
-                icon: CircleAlert,
-                detail: '失败或结果不确定',
-                tone: 'amber',
-              },
-            ].map((item) => (
-              <div className="metric" key={item.label}>
-                <div className="metric-label">
-                  <span>{item.label}</span>
-                  <Icon icon={item.icon} size={17} />
-                </div>
-                <strong>{item.value.toLocaleString('zh-CN')}</strong>
-                <span
-                  className={`metric-detail ${item.tone === 'amber' && item.value > 0 ? 'warning-text' : ''}`}
-                >
-                  {item.tone === 'green' && item.value > 0 && (
-                    <span className="live-dot" aria-hidden="true" />
-                  )}
-                  {item.detail}
+          <section className="kpi-grid" aria-label="工作台统计">
+            <button type="button" className="kpi-card" onClick={() => navigate('tasks')}>
+              <div className="kpi-top">
+                <span>全部任务</span>
+                <span className="kpi-icon kpi-icon-blue">
+                  <Icon icon={Layers3} size={16} />
                 </span>
               </div>
-            ))}
+              <strong className="kpi-value">{data.stats.total_tasks.toLocaleString('zh-CN')}</strong>
+              <span className="kpi-detail">{data.stats.enabled_tasks} 项已启用</span>
+            </button>
+            <button type="button" className="kpi-card" onClick={() => navigate('accounts')}>
+              <div className="kpi-top">
+                <span>在线账号</span>
+                <span className="kpi-icon kpi-icon-green">
+                  <Icon icon={UsersRound} size={16} />
+                </span>
+              </div>
+              <strong className="kpi-value">
+                {data.stats.online_accounts.toLocaleString('zh-CN')}
+              </strong>
+              <span className="kpi-detail">
+                {data.stats.online_accounts > 0 && <span className="live-dot" aria-hidden="true" />}
+                共 {accounts.length} 个账号连接
+              </span>
+            </button>
+            <button type="button" className="kpi-card" onClick={() => navigate('runs')}>
+              <div className="kpi-top">
+                <span>今日执行</span>
+                <span className="kpi-icon kpi-icon-blue">
+                  <Icon icon={Activity} size={16} />
+                </span>
+              </div>
+              <strong className="kpi-value">{data.stats.today_runs.toLocaleString('zh-CN')}</strong>
+              <span className="kpi-detail">含手动、定时和消息触发</span>
+            </button>
+            <button
+              type="button"
+              className={`kpi-card ${data.stats.attention_runs > 0 ? 'kpi-attention' : ''}`}
+              onClick={() => navigate('runs', { status: 'attention' })}
+            >
+              <div className="kpi-top">
+                <span>需要关注</span>
+                <span className="kpi-icon kpi-icon-amber">
+                  <Icon icon={CircleAlert} size={16} />
+                </span>
+              </div>
+              <strong className="kpi-value">
+                {data.stats.attention_runs.toLocaleString('zh-CN')}
+              </strong>
+              <span className={`kpi-detail ${data.stats.attention_runs > 0 ? 'warning-text' : ''}`}>
+                {data.stats.attention_runs > 0 ? '点击排查失败或未知结果' : '目前运行平稳'}
+              </span>
+            </button>
           </section>
+
+          {needsAttention && (
+            <section className="attention-card" aria-label="需你处理">
+              <div className="attention-card-main">
+                <span className="attention-card-icon">
+                  <Icon icon={CircleAlert} size={19} />
+                </span>
+                <div>
+                  <strong>需你处理的异常项</strong>
+                  <p>
+                    {data.stats.attention_runs > 0 &&
+                      `${data.stats.attention_runs} 条执行失败或结果未知`}
+                    {data.stats.attention_runs > 0 && errorAccounts.length > 0 && '；'}
+                    {errorAccounts.length > 0 && `${errorAccounts.length} 个账号连接异常`}。
+                  </p>
+                </div>
+              </div>
+              <div className="inline-actions">
+                {data.stats.attention_runs > 0 && (
+                  <Button
+                    variant="secondary"
+                    className="button-sm"
+                    onClick={() => navigate('runs', { status: 'attention' })}
+                  >
+                    查看异常记录
+                  </Button>
+                )}
+                {errorAccounts.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    className="button-sm"
+                    onClick={() => navigate('accounts')}
+                  >
+                    检查账号连接
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
+
           {session.mode === 'demo' && (
             <div className="demo-inline">
               <span className="demo-inline-icon">
-                <Icon icon={ShieldCheck} size={22} />
+                <Icon icon={ShieldCheck} size={20} />
               </span>
               <div>
-                <strong>放心探索，这里是演示工作空间</strong>
-                <p>账号与消息由虚拟客户端模拟。你可以完整体验任务流程。</p>
+                <strong>当前处于演示工作空间</strong>
+                <p>账号、群消息与发送操作由隔离虚拟客户端模拟，不会连接真实 Telegram。</p>
               </div>
-              <Badge tone="amber">不会连接真实 Telegram</Badge>
+              <Badge tone="amber">演示环境</Badge>
             </div>
           )}
+
           {!data.stats.total_tasks && (
             <section className="overview-start">
               <h2>{data.stats.online_accounts ? '创建第一个任务' : '先连接执行账号'}</h2>
@@ -124,6 +198,7 @@ export function OverviewPage() {
               )}
             </section>
           )}
+
           {(data.stats.total_tasks > 0 || data.recent_runs.length > 0) && (
             <div className="overview-grid">
               <section className="panel activity-panel">
@@ -131,22 +206,20 @@ export function OverviewPage() {
                   title="最近的执行"
                   action={<TextLink href="#/runs">全部记录</TextLink>}
                 />
-                {data.recent_runs.length ? (
+                {recentRuns.length ? (
                   <div className="activity-list">
-                    {data.recent_runs.map((run) => (
+                    {recentRuns.map((run) => (
                       <button
                         type="button"
                         className="activity-row"
                         key={run.id}
                         onClick={() => navigate('runs', { run: run.id })}
                       >
-                        <span className="activity-mark">
-                          <Icon icon={run.kind === 'sign' ? CheckCheck : Activity} size={18} />
-                        </span>
+                        <TaskKindIcon kind={run.kind} activity={run.activity} />
                         <span className="activity-main">
                           <strong>{run.current_task_name ?? run.task_name}</strong>
                           <small>
-                            {run.account_name} <span>·</span> {dateTime(run.created_at)}
+                            {run.account_name} · {dateTime(run.created_at)}
                           </small>
                         </span>
                         <RunBadge status={run.status} />
@@ -157,7 +230,7 @@ export function OverviewPage() {
                 ) : (
                   <Empty
                     icon={Activity}
-                    title="暂时没有运行记录"
+                    title={selectedAccount ? '此账号暂时没有近期记录' : '暂时没有运行记录'}
                     action={<TextLink href="#/tasks">前往任务中心</TextLink>}
                   >
                     任务开始运行后，最近的执行会出现在这里。
@@ -170,9 +243,9 @@ export function OverviewPage() {
                   children="按任务配置的时区准时触发。"
                   action={<Icon icon={CalendarClock} />}
                 />
-                {data.upcoming.length ? (
+                {upcoming.length ? (
                   <div className="upcoming-list">
-                    {data.upcoming.map((task) => (
+                    {upcoming.map((task) => (
                       <button
                         type="button"
                         className="upcoming-row"
@@ -192,7 +265,7 @@ export function OverviewPage() {
                               kindLabel[task.kind]}
                           </small>
                         </span>
-                        <Icon icon={ArrowUpRight} size={17} />
+                        <Icon icon={ArrowUpRight} size={16} />
                       </button>
                     ))}
                   </div>
@@ -202,15 +275,16 @@ export function OverviewPage() {
                   </Empty>
                 )}
                 <div className="panel-bottom-note">
-                  <Icon icon={Clock3} size={15} />
-                  <span>每日计划的手动与定时执行共享当日预留。</span>
+                  <Icon icon={Clock3} size={14} />
+                  <span>每日计划的手动与定时执行共享当日一次预留。</span>
                 </div>
               </section>
             </div>
           )}
-          <div className="overview-footer">
-            <Notice>「已提交」表示客户端已响应请求。请在目标对话核对签到或领取结果。</Notice>
-            <span className="sync-note">页面可见时，每 4 秒同步</span>
+
+          <div className="overview-footnote">
+            <span>「已提交」表示客户端已响应请求，最终业务结果以目标对话回执为准。</span>
+            <span>可在顶栏随时暂停或恢复自动同步</span>
           </div>
         </>
       )}

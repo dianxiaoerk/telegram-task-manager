@@ -21,29 +21,46 @@ function fieldKey(key: string) {
     .replace('reply.retract_after', 'retract_after')
 }
 
+function clonedForm(source: Task, preferredAccountId: string, timezone: string): TaskForm {
+  const form = toForm(source, preferredAccountId, timezone)
+  const suffix = '（副本）'
+  const baseName = source.name.endsWith(suffix)
+    ? source.name
+    : `${source.name.slice(0, 80 - suffix.length)}${suffix}`
+  return {
+    ...form,
+    name: baseName,
+    enabled: false,
+  }
+}
+
 export function useTaskEditor(
   task: Task | undefined,
   accounts: Account[],
   timezone: string,
   onSaved: (task: Task) => void,
   preset?: Preset,
+  duplicateFrom?: Task,
 ) {
   const preferred = accounts.find((a) => a.enabled && a.status === 'online')
   const [base, setBase] = useState(() => ({
     form: preset
       ? presetForm(preset, preferred?.id || '', timezone)
-      : toForm(task, preferred?.id, timezone),
+      : duplicateFrom && !task
+        ? clonedForm(duplicateFrom, preferred?.id || '', timezone)
+        : toForm(task, preferred?.id, timezone),
     revision: task?.revision,
   }))
   const [form, setForm] = useState(base.form)
   const [choosing, setChoosing] = useState(!!preset)
-  // The create shortcut can open while the initial accounts query is pending.
+
   useEffect(() => {
-    if (task || !preferred || base.form.account_id || form.account_id) return
+    if (task || duplicateFrom || !preferred || base.form.account_id || form.account_id) return
     const account_id = preferred.id
     setForm((current) => ({ ...current, account_id }))
     setBase((current) => ({ ...current, form: { ...current.form, account_id } }))
-  }, [task, preferred?.id, base.form.account_id, form.account_id])
+  }, [task, duplicateFrom, preferred?.id, base.form.account_id, form.account_id])
+
   const [preview, setPreview] = useState<TaskDraft>()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [overlaps, setOverlaps] = useState<string[]>()
@@ -56,7 +73,6 @@ export function useTaskEditor(
   const dirty = JSON.stringify(form) !== JSON.stringify(base.form)
   const activeOverlaps =
     overlaps === undefined ? undefined : activeTaskConflicts(overlaps, base.form, form)
-  // A new editor means a new creation intent, even for an identical task.
   const creationKeys = useRef(new Map<string, string>())
 
   function change(fields: Partial<TaskForm>) {

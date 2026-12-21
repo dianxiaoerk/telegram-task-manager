@@ -24,6 +24,10 @@ async function workspace(page: Page) {
     return result.items.filter((task) => task.account_id === account.id)
   }
   async function start(preset: string) {
+    const direct = page.getByRole('button', { name: preset, exact: true })
+    if (!(await direct.isVisible())) {
+      await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    }
     await page.getByRole('button', { name: preset, exact: true }).click()
     await dialog.getByLabel('执行账号 *').selectOption(account.id)
     await dialog.getByRole('searchbox').fill('打卡')
@@ -175,7 +179,9 @@ test('红包预设只填一处按钮，保存前试算，实际模拟事件只�
 
 test('抽奖预设用参与文案并按独立类型保存', async ({ page }) => {
   const { start, button, dialog, tasks } = await workspace(page)
-  await expect(page.getByRole('button', { name: '群组抢红包', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: '群组抢红包', exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await start('群组抽奖')
   await expect(dialog.getByRole('radio', { name: '直接参与' })).toBeChecked()
   await expect(dialog.getByLabel('抽奖关键词')).toHaveValue('抽奖')

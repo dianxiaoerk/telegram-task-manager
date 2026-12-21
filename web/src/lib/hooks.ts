@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { asError, request } from './api'
 import type { ApiError } from './api'
+import {
+  getSyncState,
+  isPollingPaused,
+  recordSyncSuccess,
+  setPollingPaused,
+  subscribeSync,
+} from './sync'
+
 type ResourceState<T> = {
   key: string | null
   data?: T
@@ -9,6 +17,18 @@ type ResourceState<T> = {
   slow: boolean
   updatedAt?: Date
 }
+
+export function useSyncStatus() {
+  const [state, setState] = useState(getSyncState)
+  useEffect(() => subscribeSync(() => setState(getSyncState())), [])
+  return {
+    paused: state.paused,
+    lastSyncedAt: state.lastSyncedAt,
+    setPaused: setPollingPaused,
+    togglePaused: () => setPollingPaused(!isPollingPaused()),
+  }
+}
+
 export function useResource<T>(path: string | null, poll = true) {
   const [epoch, setEpoch] = useState(0)
   const [state, setState] = useState<ResourceState<T>>({ key: path, loading: !!path, slow: false })
@@ -36,8 +56,11 @@ export function useResource<T>(path: string | null, poll = true) {
       }, 1400)
       try {
         const data = await request<T>(path, { signal: current.signal })
-        if (live && !current.signal.aborted)
-          setState({ key: path, data, loading: false, slow: false, updatedAt: new Date() })
+        if (live && !current.signal.aborted) {
+          const now = new Date()
+          recordSyncSuccess()
+          setState({ key: path, data, loading: false, slow: false, updatedAt: now })
+        }
       } catch (error) {
         if (live && !current.signal.aborted)
           setState((previous) => ({
@@ -52,7 +75,7 @@ export function useResource<T>(path: string | null, poll = true) {
         reading = false
         if (live && String(document.visibilityState) !== 'hidden') {
           if (current.signal.aborted) timer = setTimeout(read, 0)
-          else if (poll) timer = setTimeout(read, 4000)
+          else if (poll && !isPollingPaused()) timer = setTimeout(read, 4000)
         }
       }
     }
@@ -61,8 +84,20 @@ export function useResource<T>(path: string | null, poll = true) {
         clearTimeout(timer)
         clearTimeout(slowTimer)
         controller?.abort()
-      } else void read()
+      } else if (!isPollingPaused()) {
+        void read()
+      }
     }
+    const unsubscribeSync = poll
+      ? subscribeSync(() => {
+          if (!live) return
+          if (isPollingPaused()) {
+            clearTimeout(timer)
+          } else if (!reading && !timer && document.visibilityState !== 'hidden') {
+            void read()
+          }
+        })
+      : undefined
     void read()
     document.addEventListener('visibilitychange', visibility)
     return () => {
@@ -70,11 +105,13 @@ export function useResource<T>(path: string | null, poll = true) {
       clearTimeout(timer)
       clearTimeout(slowTimer)
       controller?.abort()
+      unsubscribeSync?.()
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [path, epoch, poll])
   return { ...(state.key === path ? state : { key: path, loading: !!path, slow: false }), refresh }
 }
+
 export function useMutation() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiError>()
@@ -118,6 +155,7 @@ export function useMutation() {
   )
   return { busy, error, run, clearError: () => setError(undefined) }
 }
+
 export type Page = 'overview' | 'tasks' | 'accounts' | 'runs' | 'settings'
 export function readRoute() {
   const raw = window.location.hash.slice(1) || '/overview'

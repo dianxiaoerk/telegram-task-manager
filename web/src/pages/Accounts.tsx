@@ -21,12 +21,13 @@ export function AccountsPage() {
   const [adding, setAdding] = useState(false)
   const [qr, setQr] = useState(false)
   const demo = session.mode === 'demo'
+
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>账号管理</h1>
-          <p>扫码连接 Telegram，选择在线账号来执行任务。</p>
+          <p>扫码连接 Telegram，管理在线状态与执行权限。</p>
         </div>
         <div className="heading-actions">
           {settings?.capabilities.qr_login && (
@@ -49,8 +50,8 @@ export function AccountsPage() {
       <ErrorNotice error={settingsError} retry={refreshSettings} />
       {demo && (
         <div className="account-environment-note">
-          <Icon icon={ShieldCheck} size={20} />
-          <p>当前使用虚拟客户端。账号、扫码和发送行为都在演示环境中完成。</p>
+          <Icon icon={ShieldCheck} size={19} />
+          <p>当前使用虚拟客户端。账号、扫码和发送行为都在隔离演示环境中完成。</p>
           <Badge tone="amber">演示环境</Badge>
         </div>
       )}
@@ -98,12 +99,14 @@ export function AccountsPage() {
         </div>
       )}
       <div className="connection-notes">
-        <Icon icon={Cable} size={20} />
+        <Icon icon={Cable} size={19} />
         <div>
-          <h3>账号与任务</h3>
-          <p>停用账号会暂停它的新任务。删除账号前，请先调整或删除关联任务。</p>
+          <h3>账号与任务关联</h3>
+          <p>停用账号会暂停其名下新任务的执行；删除账号前，请先调整或删除关联任务。</p>
           {accounts.some((account) => account.enabled && account.status === 'online') && (
-            <a className="text-link" href="#/tasks">前往任务中心创建签到或抢红包任务</a>
+            <a className="text-link" href="#/tasks">
+              前往任务中心编排任务
+            </a>
           )}
         </div>
       </div>

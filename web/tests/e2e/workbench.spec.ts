@@ -187,7 +187,7 @@ test('真实后端：监听试算、带 sender 的虚拟消息、回复立即撤
   await overflow(page)
 })
 
-test('真实后端：模拟扫码、四项移动导航、可见页布局与 reduced motion', async ({
+test('真实后端：模拟扫码、五项移动导航、暗色主题、可见页布局与 reduced motion', async ({
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -206,22 +206,30 @@ test('真实后端：模拟扫码、四项移动导航、可见页布局与 redu
     await page.goto(`/#/${route}`)
     await expect(page.locator('.page-heading h1')).toBeVisible()
     if (testInfo.project.name === 'mobile') {
-      await expect.poll(async () => (await page.locator('.page-heading h1').boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(65)
+      await expect
+        .poll(async () => (await page.locator('.page-heading h1').boundingBox())?.y ?? 0)
+        .toBeGreaterThanOrEqual(56)
     }
     await overflow(page)
   }
+  // Toggle dark theme and verify persistence & clean rendering
+  await page.getByRole('button', { name: '切换暗色主题' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await overflow(page)
+  await page.getByRole('button', { name: '切换浅色主题' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   if (testInfo.project.name === 'mobile') {
     const navigation = page.getByRole('navigation', { name: '移动端主导航' })
-    await expect(navigation.locator('a, button')).toHaveCount(4)
-    for (const element of await navigation.locator('a, button').all()) {
+    await expect(navigation.locator('a')).toHaveCount(5)
+    for (const element of await navigation.locator('a').all()) {
       const rect = await element.boundingBox()
       expect(rect!.height).toBeGreaterThanOrEqual(44)
       expect(rect!.width).toBeGreaterThanOrEqual(44)
     }
-    await navigation.getByRole('button', { name: '更多' }).click()
-    const more = page.getByRole('dialog', { name: '更多工作空间功能' })
-    await more.getByRole('link', { name: '工作空间设置' }).click()
-    await expect(more).not.toBeVisible()
+    await navigation.getByRole('link', { name: '记录', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '运行记录' })).toBeVisible()
+    await navigation.getByRole('link', { name: '设置', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '工作空间设置' })).toBeVisible()
     await page.setViewportSize({ width: 375, height: 812 })
     await overflow(page)
     await page.screenshot({ path: testInfo.outputPath('mobile-settings-375.png'), fullPage: true })

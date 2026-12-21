@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../src/context'
 import { RunDetails } from '../src/features/runs/RunDetails'
@@ -79,6 +79,7 @@ it.each([
   }
   expect(screen.getByText(label)).toBeVisible()
   expect(screen.getByText('2. 发送消息')).toBeVisible()
+  fireEvent.click(screen.getByText('技术详情'))
   expect(screen.getByText(/动作 ID · act-1/)).toBeVisible()
   expect(screen.getByText(/计划撤回时间/)).toBeVisible()
   if (status === 'unknown') {
