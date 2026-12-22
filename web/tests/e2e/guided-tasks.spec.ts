@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import type { Account, Session, Task } from '../../src/types'
 
 async function workspace(page: Page) {
-  await page.goto('/#/tasks')
+  await page.goto('/tasks')
   expect((await (await page.request.get('/api/health')).json()).mode).toBe('demo')
   await page.getByRole('button', { name: '进入演示工作台' }).click()
   await expect(page.getByRole('heading', { name: '任务中心' })).toBeVisible()
@@ -61,7 +61,7 @@ test('首次配置直接显示预设，概览快捷入口等待账号加载并�
       }),
     { times: 1 },
   )
-  await page.goto('/#/overview')
+  await page.goto('/overview')
   await page.getByRole('button', { name: '群组签到', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('加载会话超时')
   await button('重新加载').click()

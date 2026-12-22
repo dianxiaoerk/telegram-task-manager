@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { asError, request } from './api'
 import type { ApiError } from './api'
 import {
@@ -157,24 +157,56 @@ export function useMutation() {
 }
 
 export type Page = 'overview' | 'tasks' | 'accounts' | 'runs' | 'settings'
-export function readRoute() {
-  const raw = window.location.hash.slice(1) || '/overview'
-  const [pathname, query = ''] = raw.split('?')
-  return {
-    page: (pathname.startsWith('/') ? pathname.slice(1) : pathname) as Page,
-    params: new URLSearchParams(query),
+export function normalizeLegacyRoute() {
+  const { hash, origin } = window.location
+  if (!hash.startsWith('#/')) return
+  // Keep legacy fragments on this origin, even for malformed network-path references.
+  const target = new URL(origin + hash.slice(1))
+  if (!target.pathname.startsWith('//'))
+    window.history.replaceState(window.history.state, '', target)
+}
+
+export function readRoute(href = window.location.href) {
+  const { pathname, searchParams: params } = new URL(href)
+  const [, page, id] = pathname.split('/')
+  const detail = page === 'tasks' ? 'task' : page === 'runs' ? 'run' : null
+  if (detail && id) {
+    try {
+      params.set(detail, decodeURIComponent(id))
+    } catch {
+      // A malformed escape must not take down the whole workspace.
+      params.set(detail, id)
+    }
+  }
+  return { page: page || 'overview', params }
+}
+
+function subscribeRoute(changed: () => void) {
+  const onPopState = () => {
+    normalizeLegacyRoute()
+    changed()
+  }
+  window.addEventListener('popstate', onPopState)
+  window.addEventListener('workbench:navigate', changed)
+  return () => {
+    window.removeEventListener('popstate', onPopState)
+    window.removeEventListener('workbench:navigate', changed)
   }
 }
+
 export function useRoute() {
-  const [route, setRoute] = useState(readRoute)
-  useEffect(() => {
-    const changed = () => setRoute(readRoute())
-    window.addEventListener('hashchange', changed)
-    return () => window.removeEventListener('hashchange', changed)
-  }, [])
-  return route
+  const href = useSyncExternalStore(subscribeRoute, () => window.location.href)
+  return readRoute(href)
 }
+
+export function navigateTo(href: string, { replace = false } = {}) {
+  if (href === window.location.pathname + window.location.search + window.location.hash) return
+  if (replace) window.history.replaceState(null, '', href)
+  else window.history.pushState(null, '', href)
+  window.dispatchEvent(new Event('workbench:navigate'))
+}
+
 export function navigate(page: Page, params?: Record<string, string>) {
   const query = new URLSearchParams(params).toString()
-  window.location.hash = `/${page}${query ? `?${query}` : ''}`
+  navigateTo(`/${page}${query ? `?${query}` : ''}`)
 }

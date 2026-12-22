@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import type { Account, Session, Task } from '../../src/types'
 
 async function enterDemo(page: Page) {
-  await page.goto('/#/accounts')
+  await page.goto('/accounts')
   const health = await page.request.get('/api/health')
   expect(health.ok()).toBeTruthy()
   expect((await health.json()).mode).toBe('demo')

@@ -5,10 +5,10 @@ import { TasksPage } from '../src/pages/Tasks'
 import type { Task } from '../src/types'
 afterEach(() => {
   vi.unstubAllGlobals()
-  window.location.hash = ''
+  window.history.replaceState(null, '', '/')
 })
 it('1000 项任务只渲染当前页，切换每页数量和搜索后仍正确分页', async () => {
-  window.location.hash = '/tasks'
+  window.history.replaceState(null, '', '/tasks')
   const items = Array.from({ length: 1000 }, (_, index): Task => ({
     id: `task-${index}`,
     revision: 1,

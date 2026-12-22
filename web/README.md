@@ -8,7 +8,7 @@ npm ci
 npm run dev
 ```
 
-Vite 只监听 `127.0.0.1:5173`，将 `/api` 转发至 `http://127.0.0.1:20225`。保留原始 Host 和 Origin，使用同源 Cookie 与 session 返回的 CSRF token。生产资源使用 `base: './'`，`npm run build` 输出 `web/dist/`，可由后端同源托管。
+Vite 只监听 `127.0.0.1:5173`，将 `/api` 转发至 `http://127.0.0.1:20225`。保留原始 Host 和 Origin，使用同源 Cookie 与 session 返回的 CSRF token。生产资源使用 `base: '/'`，`npm run build` 输出 `web/dist/`，由后端在站点根目录同源托管。页面使用 History API，直接打开或刷新 `/tasks`、`/runs` 及其详情路径会返回工作台入口。旧的 `/#/tasks` 等书签会自动转换并保留查询参数。
 
 ## 页面与行为
 

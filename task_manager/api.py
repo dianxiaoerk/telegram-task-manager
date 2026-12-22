@@ -34,7 +34,10 @@ async def boundaries(request, handler):
     try:
         rt = request.app[RUNTIME]
         path = request.path
-        if path.startswith('/api/'):
+        if path == '/api' or path.startswith('/api/'):
+            # Unmatched GET/HEAD requests land on the SPA catch-all.
+            if handler is static:
+                raise web.HTTPNotFound()
             if request.method not in ('GET', 'HEAD', 'OPTIONS'):
                 rt.auth.check_origin(request)
             public = path in ('/api/health', '/api/session', '/api/auth/login', '/api/auth/demo')
@@ -142,8 +145,6 @@ async def settings_view(request):
 async def static(request):
     rt = request.app[RUNTIME]
     path = request.match_info.get('path', '')
-    if path.startswith('api/'):
-        raise web.HTTPNotFound()
     root = rt.settings.web_dir.resolve()
     destination = (root / path).resolve()
     if not destination.is_relative_to(root) or any(part.startswith('.') for part in path.split('/') if part):
@@ -152,10 +153,13 @@ async def static(request):
         response = web.FileResponse(destination)
         response.headers['Cache-Control'] = 'public,max-age=31536000,immutable' if path.startswith('assets/') else 'no-cache'
         return response
-    if path and '.' in path.rsplit('/', 1)[-1]:
+    if path.partition('/')[0] == 'assets' or '.' in path.rstrip('/').rsplit('/', 1)[-1]:
         raise web.HTTPNotFound()
-    if (root / 'index.html').is_file():
-        response = web.FileResponse(root / 'index.html')
+    index = (root / 'index.html').resolve()
+    if not index.is_relative_to(root):
+        raise web.HTTPNotFound()
+    if index.is_file():
+        response = web.FileResponse(index)
         response.headers['Cache-Control'] = 'no-cache'
         return response
     return web.Response(text='新版前端尚未构建。请在 web/ 运行 npm ci 和 npm run build，然后刷新。', content_type='text/plain', status=503)
