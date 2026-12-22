@@ -112,8 +112,3 @@ export function packetOf(task: TaskDraft) {
   const final = task.steps.at(-1)
   return final?.type === 'click' ? final.packet : undefined
 }
-
-export function delayLabel(min = 0, max?: number, activity?: ActivityKind) {
-  const range = max != null && max !== min ? `${min}–${max}` : String(min)
-  return `命中后延迟 ${range} 秒${activity === 'giveaway' ? '参与' : '领取'}`
-}

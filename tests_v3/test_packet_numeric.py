@@ -174,11 +174,26 @@ class NumericFlowTests(unittest.IsolatedAsyncioTestCase):
 
     def test_old_steps_and_invalid_delay_bounds(self):
         draft = self.draft()
-        self.assertEqual(validate_task(draft)['steps'][0].get('delay_seconds', 0), 0)
-        for settings in (dict(delay_seconds=True), dict(delay_seconds=-1), dict(delay_seconds=301),
-                         dict(delay_seconds=2, delay_max_seconds=1), dict(delay_max_seconds=301)):
-            with self.subTest(settings=settings), self.assertRaises(DomainError):
-                validate_task(dict(draft, steps=[{**draft['steps'][0], **settings}]))
+        original = validate_task(draft)['steps'][0]
+        for settings, expected in (
+                ({}, {}),
+                (dict(delay_seconds=0), dict(delay_seconds=0)),
+                (dict(delay_seconds=2.5), dict(delay_seconds=2.5)),
+                (dict(delay_max_seconds=0), dict(delay_seconds=0, delay_max_seconds=0)),
+                (dict(delay_seconds=300, delay_max_seconds=300), dict(delay_seconds=300, delay_max_seconds=300))):
+            with self.subTest(settings=settings):
+                self.assertEqual(validate_task(dict(draft, steps=[{**draft['steps'][0], **settings}]))['steps'][0],
+                                 {**original, **expected})
+        for settings, field, message in (
+                (dict(delay_seconds=True), 'delay_seconds', '必须是有限数字，不能使用布尔值'),
+                (dict(delay_seconds=-1), 'delay_seconds', '必须是有限的非负数'),
+                (dict(delay_seconds=301), 'delay_seconds', '等待时间应在 0 至 300 秒之间'),
+                (dict(delay_seconds=2, delay_max_seconds=1), 'delay_max_seconds', '最长等待时间不能短于最短等待时间'),
+                (dict(delay_max_seconds=301), 'delay_max_seconds', '最长等待时间应在 0 至 300 秒之间')):
+            with self.subTest(settings=settings):
+                with self.assertRaises(DomainError) as error:
+                    validate_task(dict(draft, steps=[{**draft['steps'][0], **settings}]))
+                self.assertEqual(error.exception.fields, {f'steps.0.{field}': message})
 
     async def test_counter_edit_during_private_quiz_does_not_destroy_a_stable_link(self):
         draft = self.draft()

@@ -12,10 +12,11 @@ import {
 } from 'lucide-react'
 import { Icon } from '../../components/ui'
 import { initial, lines, timezoneLabel } from '../../lib/format'
+import { clickDelayPreview } from '../../lib/clickDelay'
 import { normalizeTarget, toDraft } from '../../lib/taskForm'
 import type { TaskForm } from '../../lib/taskForm'
 import type { Account } from '../../types'
-import { activityOf, delayLabel, packetFlowName } from './presets'
+import { activityOf, packetFlowName } from './presets'
 
 export function TelegramPreview({
   form,
@@ -166,14 +167,10 @@ export function TelegramPreview({
                 )}
               </div>
 
-              {click && (activity || packet || click.delay != null || click.delayMax != null) && (
+              {click && (
                 <div className="tg-system-pill">
                   <Icon icon={Timer} size={12} />
-                  {delayLabel(
-                    Number(click.delay || 0),
-                    click.delayMax ? Number(click.delayMax) : undefined,
-                    activity,
-                  )}
+                  {clickDelayPreview(click, true)}
                 </div>
               )}
               {(buttonWords.length > 0 || form.steps.some((step) => step.type === 'click')) && (

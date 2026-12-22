@@ -262,13 +262,15 @@ def validate_task(data: dict) -> dict:
             if 'delay_seconds' in step or 'delay_max_seconds' in step:
                 delay = _number(step.get('delay_seconds', 0), f'{field}.delay_seconds')
                 if delay > 300:
-                    _invalid(f'{field}.delay_seconds', '领取前延迟应为 0–300 秒')
+                    _invalid(f'{field}.delay_seconds', '等待时间应在 0 至 300 秒之间')
                 action['delay_seconds'] = delay
                 upper = delay
                 if 'delay_max_seconds' in step:
                     upper = _number(step['delay_max_seconds'], f'{field}.delay_max_seconds')
-                    if not delay <= upper <= 300:
-                        _invalid(f'{field}.delay_max_seconds', '随机上限不能小于领取前延迟，最多 300 秒')
+                    if upper > 300:
+                        _invalid(f'{field}.delay_max_seconds', '最长等待时间应在 0 至 300 秒之间')
+                    if upper < delay:
+                        _invalid(f'{field}.delay_max_seconds', '最长等待时间不能短于最短等待时间')
                     action['delay_max_seconds'] = upper
                 total_wait += upper
             if 'packet' in step:

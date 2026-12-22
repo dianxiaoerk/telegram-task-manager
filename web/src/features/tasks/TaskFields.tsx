@@ -2,6 +2,12 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { newIdentifier } from '../../lib/identifiers'
 import { commonTimezones, kindLabel } from '../../lib/format'
+import {
+  changeClickDelayMode,
+  clickDelayMode,
+  clickDelayPreview,
+  type ClickDelayInput,
+} from '../../lib/clickDelay'
 import type { TaskKind } from '../../types'
 import { Button, Field } from '../../components/ui'
 import type { useTaskEditor } from './useTaskEditor'
@@ -174,49 +180,77 @@ export function DelayFields({
   index,
 }: Pick<EditorFields, 'form' | 'update' | 'errors'> & { index: number }) {
   const step = form.steps[index]
-  function change(key: 'delay' | 'delayMax', value: string) {
+  const mode = clickDelayMode(step)
+  const random = mode === 'random'
+  function change(values: ClickDelayInput) {
     update(
       'steps',
-      form.steps.map((item, at) => (at === index ? { ...item, [key]: value } : item)),
+      form.steps.map((item, at) => (at === index ? { ...item, ...values } : item)),
     )
   }
   return (
-    <div className="form-grid activity-delay">
-      <Field
-        label="领取前延迟（秒）"
-        htmlFor={`task-step-${index}-delay`}
-        error={errors[`step-${index}-delay`]}
-        hint="0–300 秒，支持小数。0 表示立即执行。"
-      >
-        <input
-          type="number"
-          min={0}
-          max={300}
-          step="any"
-          inputMode="decimal"
-          placeholder="0"
-          value={step.delay ?? '0'}
-          onChange={(event) => change('delay', event.target.value)}
-        />
-      </Field>
-      <Field
-        label="随机上限（秒）"
-        htmlFor={`task-step-${index}-max`}
-        error={errors[`step-${index}-max`]}
-        hint="留空使用固定延迟，填写后在区间内随机等待。"
-      >
-        <input
-          type="number"
-          min={Number(step.delay || 0)}
-          max={300}
-          step="any"
-          inputMode="decimal"
-          placeholder="留空固定"
-          value={step.delayMax ?? ''}
-          onChange={(event) => change('delayMax', event.target.value)}
-        />
-      </Field>
-    </div>
+    <fieldset className="activity-delay" aria-describedby={`task-step-${index}-delay-preview`}>
+      <legend>点击前等待</legend>
+      <div className="activity-delay-modes">
+        {([
+          ['immediate', '立即执行'],
+          ['fixed', '固定延迟'],
+          ['random', '随机区间'],
+        ] as const).map(([value, label]) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name={`click-delay-${step.id}`}
+              checked={mode === value}
+              onChange={() => change(changeClickDelayMode(step, value))}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      {mode !== 'immediate' && (
+        <div className={`activity-delay-inputs${random ? ' is-range' : ''}`}>
+          <Field
+            label={random ? '最短等待（秒）' : '固定等待（秒）'}
+            htmlFor={`task-step-${index}-delay`}
+            error={errors[`step-${index}-delay`]}
+          >
+            <input
+              type="number"
+              min={0}
+              max={300}
+              step="any"
+              inputMode="decimal"
+              value={step.delay ?? (random ? '0' : '')}
+              onChange={(event) => change({ delayMode: mode, delay: event.target.value })}
+            />
+          </Field>
+          {random && (
+            <>
+              <span className="activity-delay-range" aria-hidden="true">～</span>
+              <Field
+                label="最长等待（秒）"
+                htmlFor={`task-step-${index}-max`}
+                error={errors[`step-${index}-max`]}
+              >
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  step="any"
+                  inputMode="decimal"
+                  value={step.delayMax ?? ''}
+                  onChange={(event) => change({ delayMode: mode, delayMax: event.target.value })}
+                />
+              </Field>
+            </>
+          )}
+        </div>
+      )}
+      <p id={`task-step-${index}-delay-preview`} className="field-hint" role="status">
+        {clickDelayPreview(step)}
+      </p>
+    </fieldset>
   )
 }
 
@@ -319,6 +353,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
                             maxValue: undefined,
                             packet: undefined,
                             activity: undefined,
+                            delayMode: undefined,
                             delay: undefined,
                             delayMax: undefined,
                           }

@@ -1,13 +1,12 @@
 import { newIdentifier } from './identifiers'
 import type { ActivityKind, PacketRule, Step, Task, TaskDraft, TaskKind } from '../types'
+import { clickDelayErrors, type ClickDelayInput } from './clickDelay'
 import { lines } from './format'
-export interface StepInput {
+export interface StepInput extends ClickDelayInput {
   id: string
   type: Step['type'] | 'random-send'
   value: string
   maxValue?: string
-  delay?: string
-  delayMax?: string
   activity?: ActivityKind
   packet?: PacketRule
 }
@@ -110,13 +109,11 @@ export function validateForm(form: TaskForm): Record<string, string> {
     let sent = false
     form.steps.forEach((step, index) => {
       if (form.kind === 'monitor' && step.type === 'click') {
-        const min = Number(step.delay || 0)
-        const max = Number(step.delayMax || min)
-        if (!Number.isFinite(min) || min < 0 || min > 300)
-          errors[`step-${index}-delay`] = '延迟应在 0 至 300 秒之间。'
-        else if (!Number.isFinite(max) || max < min || max > 300)
-          errors[`step-${index}-max`] = '随机上限不能小于延迟，最多 300 秒。'
-        else totalWait += max
+        const delayErrors = clickDelayErrors(step)
+        if (delayErrors.delay) errors[`step-${index}-delay`] = delayErrors.delay
+        if (delayErrors.max) errors[`step-${index}-max`] = delayErrors.max
+        if (!delayErrors.delay && !delayErrors.max)
+          totalWait += Number(step.delayMax || step.delay || 0)
       }
       if (form.kind === 'sign' && step.type === 'click' && !sent)
         errors[`step-${index}`] = '签到的点击步骤前必须有本次执行的发送指令。'

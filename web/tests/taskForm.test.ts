@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { toDraft, toForm, validateForm } from '../src/lib/taskForm'
+import { clickDelayMode } from '../src/lib/clickDelay'
 import { lines, runLabel, runTone } from '../src/lib/format'
 import {
   activityOf,
@@ -173,22 +174,41 @@ describe('任务草稿与服务边界', () => {
   })
 })
 
-it('领取延迟与唯一包含匹配随任务往返，拒绝越界或倒置区间', () => {
-  const form = { ...presetForm('packet', 'account-1', 'Asia/Shanghai'), target: '-123' }
-  Object.assign(form.steps[0], { delay: '1.5', delayMax: '3' })
-  const draft = toDraft(form)
-  expect(draft.match.button_mode).toBe('contains')
-  expect(draft.steps[0]).toMatchObject({ delay_seconds: 1.5, delay_max_seconds: 3 })
-  expect(toForm(draft as Parameters<typeof toForm>[0]).steps[0]).toMatchObject({
-    delay: '1.5',
-    delayMax: '3',
+describe('点击前等待兼容已保存的任务', () => {
+  const form = () => ({ ...presetForm('packet', 'account-1', 'Asia/Shanghai'), target: '-123' })
+
+  it.each([
+    ['immediate', {}, {}],
+    ['immediate', { delay_seconds: 0 }, { delay_seconds: 0 }],
+    ['fixed', { delay_seconds: 1.5 }, { delay_seconds: 1.5 }],
+    ['random', { delay_seconds: 1.5, delay_max_seconds: 3 }, { delay_seconds: 1.5, delay_max_seconds: 3 }],
+    ['random', { delay_max_seconds: 0 }, { delay_seconds: 0, delay_max_seconds: 0 }],
+    ['random', { delay_seconds: 2, delay_max_seconds: 2 }, { delay_seconds: 2, delay_max_seconds: 2 }],
+  ])('回显 %s 并使用原 API 字段保存（%j）', (mode, saved, expected) => {
+    const draft = toDraft(form())
+    Object.assign(draft.steps[0], saved)
+    const reopened = toForm(draft as Parameters<typeof toForm>[0])
+    expect(clickDelayMode(reopened.steps[0])).toBe(mode)
+    expect(validateForm(reopened)).toEqual({})
+    const roundTrip = toDraft(reopened)
+    expect(roundTrip.match.button_mode).toBe('contains')
+    expect(roundTrip.steps[0]).toEqual({
+      type: 'click',
+      text: '领取红包',
+      activity: 'red_packet',
+      ...expected,
+    })
   })
-  for (const [delay, delayMax] of [
-    ['-1', '2'],
-    ['2', '1'],
-    ['1', '301'],
-  ]) {
-    Object.assign(form.steps[0], { delay, delayMax })
-    expect(Object.keys(validateForm(form))).not.toHaveLength(0)
-  }
+
+  it.each([
+    ['-1', '2', 'delay', '最短等待时间应在 0 至 300 秒之间，可填写小数。'],
+    ['2', '1', 'max', '最长等待时间不能短于最短等待时间。'],
+    ['1', '301', 'max', '最长等待时间应在 0 至 300 秒之间，可填写小数。'],
+    ['1', '', 'max', '请填写最长等待时间。'],
+    ['', '1', 'delay', '请填写最短等待时间。'],
+  ])('校验随机等待 %s～%s 时指出需要修改的输入', (delay, delayMax, field, message) => {
+    const input = form()
+    Object.assign(input.steps[0], { delayMode: 'random', delay, delayMax })
+    expect(validateForm(input)).toEqual({ [`step-0-${field}`]: message })
+  })
 })

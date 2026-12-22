@@ -201,6 +201,81 @@
   width: 100%;
 }
 
+.activity-delay legend {
+  margin-bottom: 8px;
+}
+
+.activity-delay-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.activity-delay-modes label {
+  position: relative;
+  min-height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: calc(var(--radius-md) - 3px);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+  cursor: pointer;
+}
+
+.activity-delay-modes input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.activity-delay-modes label:has(:checked) {
+  background: var(--surface);
+  color: var(--blue);
+  box-shadow: var(--shadow-xs);
+  font-weight: 600;
+}
+
+.activity-delay-modes label:has(:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.activity-delay-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.activity-delay-inputs.is-range {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.activity-delay-inputs .field {
+  min-width: 0;
+  margin: 0;
+}
+
+.activity-delay-range {
+  margin-top: calc(1.5em + 6px);
+  align-self: start;
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 .tg-date-pill,
 .tg-system-pill {
   align-self: center;

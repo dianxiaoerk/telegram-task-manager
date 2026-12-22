@@ -1,9 +1,9 @@
 import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
 import { stepLabel, timezoneLabel } from '../../lib/format'
+import { clickDelayLabel } from '../../lib/clickDelay'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
 import {
-  delayLabel,
   isPacketTask,
   activityOf,
   packetFlowName,
@@ -161,14 +161,12 @@ export function TaskSummary({
                 size={16}
               />
               <span className="pre-wrap">
-                {step.type === 'click' &&
-                  task.kind === 'monitor' &&
-                  (isPacketTask(task) || step.delay_seconds != null) && (
-                    <>
-                      {delayLabel(step.delay_seconds, step.delay_max_seconds, activity)}
-                      <br />
-                    </>
-                  )}
+                {step.type === 'click' && task.kind === 'monitor' && (
+                  <>
+                    {clickDelayLabel(step.delay_seconds, step.delay_max_seconds)}
+                    <br />
+                  </>
+                )}
                 {stepLabel(step)}
               </span>
             </li>

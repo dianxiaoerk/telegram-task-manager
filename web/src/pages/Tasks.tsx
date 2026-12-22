@@ -15,6 +15,7 @@ import {
 import { useWorkbench } from '../context'
 import { endpointId, isRevisionConflict, request } from '../lib/api'
 import { activityLabel, dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
+import { clickDelayLabel } from '../lib/clickDelay'
 import { navigate, useMutation, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run, Task } from '../types'
 import {
@@ -307,6 +308,11 @@ export function TasksPage() {
                   {visible.map((task) => {
                     const account = accounts.find((item) => item.id === task.account_id)
                     const activity = activityOf(task)
+                    const step = task.steps[0]
+                    const delay =
+                      task.kind === 'monitor' && task.steps.length === 1 && step?.type === 'click'
+                        ? clickDelayLabel(step.delay_seconds, step.delay_max_seconds)
+                        : undefined
                     const runnable =
                       task.kind === 'sign' &&
                       task.enabled &&
@@ -337,7 +343,7 @@ export function TasksPage() {
                                   ? task.schedule.time
                                   : task.kind === 'sign'
                                     ? '手动执行'
-                                    : '事件触发'}
+                                    : delay || '事件触发'}
                               </span>
                             </span>
                           </span>
@@ -356,6 +362,7 @@ export function TasksPage() {
                             {task.schedule && (
                               <small>{timezoneLabel(task.schedule.timezone)}</small>
                             )}
+                            {delay && <small>{delay}</small>}
                           </span>
                           <span className="task-last-run">
                             {task.last_run ? (
