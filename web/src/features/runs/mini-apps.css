@@ -1,0 +1,62 @@
+.pending-apps,
+.app-confirm {
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius);
+  background: var(--amber-light);
+  color: var(--amber);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.pending-apps {
+  max-height: 230px;
+  overflow: auto;
+}
+
+.pending-apps > div,
+.app-confirm h3,
+.pending-apps button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.pending-apps > div {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.pending-apps button {
+  width: 100%;
+  justify-content: space-between;
+  border-top: 1px solid var(--amber-border);
+  padding: 8px 0;
+  text-align: left;
+  min-height: 44px;
+}
+
+.pending-apps button strong {
+  min-width: 0;
+  color: var(--ink);
+}
+
+.pending-apps button span {
+  white-space: nowrap;
+  color: var(--blue-text);
+}
+
+.pending-apps button:hover span {
+  text-decoration: underline;
+}
+
+.app-confirm p {
+  margin-block: 8px;
+  color: var(--ink-secondary);
+}
+
+.app-confirm .button {
+  margin-top: 6px;
+}

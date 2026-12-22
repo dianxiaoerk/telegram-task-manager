@@ -1,0 +1,25 @@
+[Unit]
+Description=Telegram Task Manager V3 live account test
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tgm-v3-live
+Group=tgm-v3-live
+WorkingDirectory=/opt/tgm-v3-test/app
+StateDirectory=tgm-v3-live
+StateDirectoryMode=0700
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/tgm-v3-live/app.env
+ExecStart=/opt/tgm-v3-test/venv/bin/python -m task_manager --data-dir /var/lib/tgm-v3-live --host 127.0.0.1 --port 20228
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
