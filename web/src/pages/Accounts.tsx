@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Cable, Plus, QrCode, ShieldCheck, UsersRound } from 'lucide-react'
 import { useWorkbench } from '../context'
-import { Badge, Button, Empty, ErrorNotice, Icon, Loading, Notice } from '../components/ui'
+import { Badge, Button, Empty, ErrorNotice, Icon, Loading, Notice, RouteLink } from '../components/ui'
 import { AccountCard } from '../features/accounts/AccountCard'
 import { AccountForm } from '../features/accounts/AccountForm'
 import { QrLogin } from '../features/accounts/QrLogin'
@@ -104,9 +104,9 @@ export function AccountsPage() {
           <h3>账号与任务关联</h3>
           <p>停用账号会暂停其名下新任务的执行；删除账号前，请先调整或删除关联任务。</p>
           {accounts.some((account) => account.enabled && account.status === 'online') && (
-            <a className="text-link" href="#/tasks">
+            <RouteLink className="text-link" href="/tasks">
               前往任务中心编排任务
-            </a>
+            </RouteLink>
           )}
         </div>
       </div>

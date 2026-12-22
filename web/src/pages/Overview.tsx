@@ -194,7 +194,7 @@ export function OverviewPage() {
               {data.stats.online_accounts ? (
                 <TaskPresets onChoose={(preset) => navigate('tasks', { new: '1', preset })} />
               ) : (
-                <TextLink href="#/accounts">前往账号管理</TextLink>
+                <TextLink href="/accounts">前往账号管理</TextLink>
               )}
             </section>
           )}
@@ -204,7 +204,7 @@ export function OverviewPage() {
               <section className="panel activity-panel">
                 <SectionHeading
                   title="最近的执行"
-                  action={<TextLink href="#/runs">全部记录</TextLink>}
+                  action={<TextLink href="/runs">全部记录</TextLink>}
                 />
                 {recentRuns.length ? (
                   <div className="activity-list">
@@ -231,7 +231,7 @@ export function OverviewPage() {
                   <Empty
                     icon={Activity}
                     title={selectedAccount ? '此账号暂时没有近期记录' : '暂时没有运行记录'}
-                    action={<TextLink href="#/tasks">前往任务中心</TextLink>}
+                    action={<TextLink href="/tasks">前往任务中心</TextLink>}
                   >
                     任务开始运行后，最近的执行会出现在这里。
                   </Empty>

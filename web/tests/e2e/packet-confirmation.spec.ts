@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 async function openFixture(page: Page) {
   const health = await (await page.request.get('/api/health')).json()
   expect(health.mode).toBe('demo')
-  await page.goto('/#/tasks')
+  await page.goto('/tasks')
   await page.getByRole('button', { name: '进入演示工作台' }).click()
   await expect(page.getByRole('heading', { name: '任务中心' })).toBeVisible()
   // Test the live-only surfaces against fabricated capabilities and a local demo server.

@@ -16,7 +16,7 @@ import { useWorkbench } from '../context'
 import { endpointId, isRevisionConflict, request } from '../lib/api'
 import { activityLabel, dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
 import { clickDelayLabel } from '../lib/clickDelay'
-import { navigate, useMutation, useResource, useRoute } from '../lib/hooks'
+import { navigate, navigateTo, useMutation, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run, Task } from '../types'
 import {
   Badge,
@@ -26,6 +26,7 @@ import {
   ErrorNotice,
   Icon,
   Loading,
+  RouteLink,
   RunBadge,
   SectionHeading,
   TaskKindIcon,
@@ -136,7 +137,7 @@ export function TasksPage() {
       const selectedPreset = presetNames.find((name) => route.params.get('preset') === name)
       if (selectedPreset) openEditor(selectedPreset)
       else setPicker(true)
-      navigate('tasks')
+      navigateTo('/tasks', { replace: true })
     }
   }, [route.params.toString()])
 
@@ -652,9 +653,9 @@ function TaskDetail({
           <SectionHeading
             title="最近执行"
             action={
-              <a className="text-link" href={`#/runs?task_id=${endpointId(task.id)}`}>
+              <RouteLink className="text-link" href={`/runs?task_id=${endpointId(task.id)}`}>
                 全部记录
-              </a>
+              </RouteLink>
             }
           />
           <ErrorNotice error={runs.error} retry={runs.refresh} />

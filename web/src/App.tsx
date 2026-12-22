@@ -23,7 +23,7 @@ import {
 import { Workbench } from './context'
 import { ApiError, request, setCsrfToken } from './lib/api'
 import { initial, timeOnly } from './lib/format'
-import { navigate, useMutation, useResource, useRoute, useSyncStatus } from './lib/hooks'
+import { navigate, navigateTo, useMutation, useResource, useRoute, useSyncStatus } from './lib/hooks'
 import type { Page } from './lib/hooks'
 import { useTheme } from './lib/theme'
 import type { Theme } from './lib/theme'
@@ -37,6 +37,7 @@ import {
   Icon,
   Loading,
   Notice,
+  RouteLink,
   TaskKindIcon,
 } from './components/ui'
 import { CommandPalette } from './components/CommandPalette'
@@ -79,7 +80,12 @@ export default function App() {
   const [session, setSession] = useState<Session>()
   const [expired, setExpired] = useState(false)
   const logout = useMutation()
+  const route = useRoute()
   const { theme, toggleTheme } = useTheme()
+
+  useEffect(() => {
+    if (session?.authenticated && route.page === 'login') navigateTo('/overview', { replace: true })
+  }, [session?.authenticated, route.page])
 
   useEffect(() => {
     if (resource.data) {
@@ -118,8 +124,11 @@ export default function App() {
       />
     )
 
+  if (route.page === 'login') return <Loading />
+
   return (
     <Workspace
+      page={route.page}
       session={session}
       theme={theme}
       onToggleTheme={toggleTheme}
@@ -131,6 +140,7 @@ export default function App() {
             setCsrfToken(undefined)
             setSession({ ...session, authenticated: false })
             setExpired(false)
+            navigateTo('/login', { replace: true })
           },
         })
       }
@@ -330,6 +340,7 @@ function readSidebarCollapsed() {
 }
 
 function Workspace({
+  page,
   session,
   theme,
   onToggleTheme,
@@ -337,6 +348,7 @@ function Workspace({
   logoutError,
   onLogout,
 }: {
+  page: string
   session: Session
   theme: Theme
   onToggleTheme: () => void
@@ -347,7 +359,6 @@ function Workspace({
   const accounts = useResource<Items<Account>>('/accounts')
   const settings = useResource<Settings>('/settings', false)
   const overviewStats = useResource<Overview>('/overview')
-  const route = useRoute()
   const sync = useSyncStatus()
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
@@ -356,7 +367,7 @@ function Workspace({
   const main = useRef<HTMLElement>(null)
 
   const accountItems = accounts.data?.items ?? []
-  const current = nav.find((item) => item.page === route.page)
+  const current = nav.find((item) => item.page === page)
   const online = accounts.data?.items.filter(
     (account) => account.enabled && account.status === 'online',
   ).length
@@ -393,7 +404,7 @@ function Workspace({
     main.current?.focus({ preventScroll: true })
     window.scrollTo({ top: 0, behavior: 'instant' })
     document.title = `${current?.name || '未找到页面'} · 序`
-  }, [route.page])
+  }, [page])
 
   useEffect(() => {
     if (!toast) return
@@ -433,9 +444,9 @@ function Workspace({
         </a>
         <aside className="sidebar">
           <div className="sidebar-top">
-            <a href="#/overview" aria-label="序，返回概览" className="brand-link">
+            <RouteLink href="/overview" aria-label="序，返回概览" className="brand-link">
               <Brand />
-            </a>
+            </RouteLink>
             <Button
               variant="ghost"
               className="sidebar-collapse-btn"
@@ -447,16 +458,16 @@ function Workspace({
           </div>
           <nav className="desktop-nav" aria-label="主导航">
             {nav.map((item) => (
-              <a
+              <RouteLink
                 key={item.page}
-                href={`#/${item.page}`}
+                href={`/${item.page}`}
                 title={collapsed ? item.name : undefined}
-                className={route.page === item.page ? 'active' : ''}
-                aria-current={route.page === item.page ? 'page' : undefined}
+                className={page === item.page ? 'active' : ''}
+                aria-current={page === item.page ? 'page' : undefined}
               >
                 <Icon icon={item.icon} size={19} />
                 <span>{item.name}</span>
-              </a>
+              </RouteLink>
             ))}
           </nav>
           <div className="sidebar-bottom">
@@ -599,23 +610,23 @@ function Workspace({
           <main className="main-content" id="main-content" tabIndex={-1} ref={main}>
             <ErrorNotice error={logoutError} />
             {session.mode === 'live' && <PendingApps />}
-            {route.page === 'overview' ? (
+            {page === 'overview' ? (
               <OverviewPage />
-            ) : route.page === 'tasks' ? (
+            ) : page === 'tasks' ? (
               <TasksPage />
-            ) : route.page === 'accounts' ? (
+            ) : page === 'accounts' ? (
               <AccountsPage />
-            ) : route.page === 'runs' ? (
+            ) : page === 'runs' ? (
               <RunsPage />
-            ) : route.page === 'settings' ? (
+            ) : page === 'settings' ? (
               <SettingsPage />
             ) : (
               <Empty
                 title="这个页面没有找到"
                 action={
-                  <a className="button button-primary" href="#/overview">
+                  <RouteLink className="button button-primary" href="/overview">
                     返回工作概览
-                  </a>
+                  </RouteLink>
                 }
               >
                 请从导航中选择一个页面继续。
@@ -633,15 +644,15 @@ function Workspace({
         </div>
         <nav className="mobile-nav" aria-label="移动端主导航">
           {nav.map((item) => (
-            <a
-              href={`#/${item.page}`}
+            <RouteLink
+              href={`/${item.page}`}
               key={item.page}
-              aria-current={route.page === item.page ? 'page' : undefined}
-              className={route.page === item.page ? 'active' : ''}
+              aria-current={page === item.page ? 'page' : undefined}
+              className={page === item.page ? 'active' : ''}
             >
               <Icon icon={item.icon} size={20} />
               <span>{item.short}</span>
-            </a>
+            </RouteLink>
           ))}
         </nav>
         {commandOpen && (

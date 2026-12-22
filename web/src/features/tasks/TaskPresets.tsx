@@ -11,7 +11,7 @@ import {
   Ticket,
   UsersRound,
 } from 'lucide-react'
-import { Icon } from '../../components/ui'
+import { Icon, RouteLink } from '../../components/ui'
 import { isActivityPreset, presetNames, presets, type Preset } from './presets'
 
 export const presetIcons = {
@@ -151,9 +151,9 @@ export function AccountPrompt() {
     <div className="account-prompt">
       <Icon icon={UsersRound} />
       <p>先连接一个 Telegram 账号，才能选择它已加入的群组。</p>
-      <a className="text-link" href="#/accounts">
+      <RouteLink className="text-link" href="/accounts">
         前往账号管理 <Icon icon={ArrowRight} size={16} />
-      </a>
+      </RouteLink>
     </div>
   )
 }

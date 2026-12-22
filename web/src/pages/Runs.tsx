@@ -41,7 +41,7 @@ export function RunsPage() {
     if (urlStatus === 'attention') {
       setTab('attention')
       setStatus('')
-    } else if (urlStatus) {
+    } else {
       setTab('all')
       setStatus(urlStatus)
     }

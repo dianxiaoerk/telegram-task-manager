@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react'
-import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
 import {
   AlertCircle,
   ArrowRight,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ApiError } from '../lib/api'
+import { navigateTo } from '../lib/hooks'
 import { runLabel, runTone } from '../lib/format'
 import type { ActivityKind, Mode, RunStatus, TaskKind } from '../types'
 
@@ -335,12 +336,38 @@ export function SectionHeading({
   )
 }
 
+export function RouteLink({ onClick, ...props }: AnchorHTMLAttributes<HTMLAnchorElement>) {
+  return (
+    <a
+      {...props}
+      onClick={(event) => {
+        onClick?.(event)
+        const link = event.currentTarget
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          link.target ||
+          link.hasAttribute('download') ||
+          link.origin !== window.location.origin
+        )
+          return
+        event.preventDefault()
+        navigateTo(link.pathname + link.search + link.hash)
+      }}
+    />
+  )
+}
+
 export function TextLink({ children, href }: { children: ReactNode; href: string }) {
   return (
-    <a className="text-link" href={href}>
+    <RouteLink className="text-link" href={href}>
       {children}
       <Icon icon={ArrowRight} size={15} />
-    </a>
+    </RouteLink>
   )
 }
 

@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import type { Account, Items, Session, Task } from '../../src/types'
 
 async function setup(page: Page) {
-  await page.goto('/#/tasks')
+  await page.goto('/tasks')
   expect((await (await page.request.get('/api/health')).json()).mode).toBe('demo')
   await page.getByRole('button', { name: '进入演示工作台' }).click()
   await expect(page.getByRole('heading', { level: 1, name: '任务中心' })).toBeVisible()
@@ -37,7 +37,7 @@ async function setup(page: Page) {
     })
     expect(response.status()).toBe(201)
     const task: Task = await response.json()
-    await page.goto(`/#/tasks?task=${task.id}`)
+    await page.goto(`/tasks?task=${task.id}`)
     await page.reload()
     await expect(page.locator('#task-detail-title')).toHaveText(name)
     return async (changes: Partial<Task>) => {

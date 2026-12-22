@@ -22,7 +22,7 @@ async function overflow(page: Page) {
     ).toBeLessThanOrEqual(1)
 }
 async function createAccount(page: Page, name: string) {
-  await page.goto('/#/accounts')
+  await page.goto('/accounts')
   await page.getByRole('button', { name: '添加演示账号', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: '添加演示账号' })
   await dialog.getByLabel('账号名称').fill(name)
@@ -35,7 +35,7 @@ async function beginTask(
   account: string,
   kind: 'sign' | 'monitor' | 'reply' = 'sign',
 ) {
-  await page.goto('/#/tasks')
+  await page.goto('/tasks')
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '自定义任务' }).click()
   const dialog = page.getByRole('dialog')
@@ -53,7 +53,10 @@ async function saveTask(page: Page) {
   await dialog.getByRole('button', { name: '确认保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(page.locator('.task-detail')).toBeVisible()
-  const taskId = new URLSearchParams(page.url().split('?')[1]).get('task')!
+  const url = new URL(page.url())
+  expect(url.pathname).toBe('/tasks')
+  expect(url.hash).toBe('')
+  const taskId = url.searchParams.get('task')!
   expect(taskId).toBeTruthy()
   return taskId
 }
@@ -72,6 +75,10 @@ test('真实后端：创建、编辑、revision 冲突、toggle、预览执行�
   await dialog.getByLabel('消息内容', { exact: true }).fill('/checkin')
   await overflow(page)
   const taskId = await saveTask(page)
+  await page.goto(`/tasks/${taskId}`)
+  expect((await page.reload())?.status()).toBe(200)
+  await expect(page.locator('#task-detail-title')).toHaveText(name)
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon.svg')
   let detail = page.locator('.task-detail')
   await detail.getByRole('switch', { name: `停用任务 ${name}` }).click()
   await expect(detail.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
@@ -105,6 +112,9 @@ test('真实后端：创建、编辑、revision 冲突、toggle、预览执行�
   await expect(editor).not.toBeVisible()
   detail = page.locator('.task-detail')
   await expect(detail.getByRole('heading', { name: edited, exact: true }).first()).toBeVisible()
+  await expect(page).toHaveURL(`/tasks?task=${taskId}`)
+  await page.reload()
+  await expect(page.locator('#task-detail-title')).toHaveText(edited)
   await detail.getByRole('button', { name: '执行一次' }).click()
   const confirmation = page.getByRole('dialog', { name: '确认本次执行' })
   await expect(
@@ -120,11 +130,16 @@ test('真实后端：创建、编辑、revision 冲突、toggle、预览执行�
   await expect(
     run.locator('.action-timeline').getByText('发送消息', { exact: false }).first(),
   ).toBeVisible()
+  const runId = new URL(page.url()).searchParams.get('run')
+  expect(runId).toBeTruthy()
+  await page.goto(`/runs/${runId}`)
+  expect((await page.reload())?.status()).toBe(200)
+  await expect(run.getByText('逐步动作')).toBeVisible()
   await overflow(page)
   await page.screenshot({ path: testInfo.outputPath('run-detail.png'), fullPage: true })
   await page.keyboard.press('Escape')
   await expect(run).not.toBeVisible()
-  await page.goto('/#/overview')
+  await page.goto('/overview')
   await expect(page.getByRole('heading', { name: '最近的执行' })).toBeVisible()
   if (testInfo.project.name === 'mobile')
     await expect(
@@ -179,7 +194,7 @@ test('真实后端：监听试算、带 sender 的虚拟消息、回复立即撤
   await overflow(page)
   await receipt.screenshot({ path: testInfo.outputPath('retraction.png') })
   await receipt.getByRole('button', { name: '关闭', exact: true }).last().click()
-  await page.goto('/#/accounts')
+  await page.goto('/accounts')
   await page.getByRole('button', { name: `删除账号 ${account}`, exact: true }).click()
   const protect = page.getByRole('dialog', { name: '删除账号' })
   await expect(protect.getByText('这个账号受到删除保护')).toBeVisible()
@@ -192,7 +207,7 @@ test('真实后端：模拟扫码、五项移动导航、暗色主题、可见�
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await login(page)
-  await page.goto('/#/accounts')
+  await page.goto('/accounts')
   await page.getByRole('button', { name: '模拟扫码连接', exact: true }).click()
   const qr = page.getByRole('dialog', { name: '模拟扫码连接' })
   await expect(qr.getByText(/不生成真实二维码/)).toBeVisible()
@@ -203,7 +218,7 @@ test('真实后端：模拟扫码、五项移动导航、暗色主题、可见�
   await overflow(page)
   await qr.getByRole('button', { name: '完成', exact: true }).click()
   for (const route of ['tasks', 'accounts', 'runs', 'settings']) {
-    await page.goto(`/#/${route}`)
+    await page.goto(`/${route}`)
     await expect(page.locator('.page-heading h1')).toBeVisible()
     if (testInfo.project.name === 'mobile') {
       await expect
@@ -236,6 +251,6 @@ test('真实后端：模拟扫码、五项移动导航、暗色主题、可见�
     await page.setViewportSize({ width: 812, height: 375 })
     await overflow(page)
   }
-  await page.goto('/#/tasks')
+  await page.goto('/tasks')
   await page.screenshot({ path: testInfo.outputPath('tasks.png'), fullPage: true })
 })
