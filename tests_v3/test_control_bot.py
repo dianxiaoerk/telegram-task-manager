@@ -132,7 +132,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             bot=True, id=12345, username='offline_test_bot')),
             add_event_handler=Mock(), disconnect=AsyncMock(),
             run_until_disconnected=asyncio.Event().wait)
-        with patch('task_manager.control_bot.TelegramClient', return_value=client):
+        with patch('telethon.TelegramClient', return_value=client):
             listening = asyncio.create_task(self.bot.run())
             try:
                 async with asyncio.timeout(2):

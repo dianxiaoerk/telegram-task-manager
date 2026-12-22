@@ -9,8 +9,6 @@ import re
 import secrets
 import time
 
-from telethon import Button, TelegramClient, events, types, utils
-
 from .execution.events import event_key
 from .models import DomainError, task_activity
 from .tasks.configuration import update_task
@@ -53,6 +51,9 @@ class ControlBot:
         while True:
             client = None
             try:
+                # Telethon probes for system libraries on import.
+                from telethon import TelegramClient, events
+
                 client = TelegramClient(
                     str(self.settings.data_dir / 'control-bot'), self.settings.api_id, self.settings.api_hash,
                     catch_up=False, sequential_updates=True, connection_retries=2,
@@ -85,6 +86,8 @@ class ControlBot:
 
     @staticmethod
     def menu():
+        from telethon import Button
+
         return [[Button.inline('任务列表', b'v3:tasks:0'), Button.inline('最近运行', b'v3:runs')]]
 
     @staticmethod
@@ -92,6 +95,8 @@ class ControlBot:
         return ' '.join(task['name'].split())
 
     def task_list(self, page):
+        from telethon import Button
+
         items = self.runtime.store.list_tasks()
         pages = max(1, (len(items) + PAGE_SIZE - 1) // PAGE_SIZE)
         page = min(page, pages - 1)
@@ -121,6 +126,8 @@ class ControlBot:
         return '最近运行\n\n' + ('\n'.join(lines) or '暂无记录'), self.menu()
 
     def task_details(self, task):
+        from telethon import Button
+
         account = self.runtime.store.get_account(task['account_id'])
         kind = {'sign': '签到', 'monitor': '消息监听', 'reply': '自动回复'}[task['kind']]
         enabled = '已启用' if task['enabled'] else '已停用'
@@ -156,6 +163,8 @@ class ControlBot:
         return secrets.token_urlsafe(12), now + 120
 
     def _prepare(self, event, action, task_id, revision):
+        from telethon import Button
+
         task = self._task_at_revision(task_id, int(revision))
         if action == 'run':
             self._check_sign(task)
@@ -187,6 +196,8 @@ class ControlBot:
         return self.task_details(result)
 
     def packet_result(self, run):
+        from telethon import Button
+
         rt = self.runtime
         name = rt.store.task_names([run['task_id']]).get(run['task_id'], run['task_name'])
         text = f"{name}\n执行状态 · {STATUSES[run['status']]}"
@@ -201,6 +212,8 @@ class ControlBot:
     def packet_source(forward, text):
         if forward is None:
             return parse_message_link(text)
+        from telethon import types, utils
+
         peer = forward.from_id
         message_id = forward.channel_post
         if isinstance(peer, types.PeerChannel) and is_message_id(message_id) and message_id < 2 ** 31:
@@ -208,6 +221,8 @@ class ControlBot:
         raise DomainError('forward_source_missing', '这条转发没有附带可定位的原群和消息编号，请复制原消息链接发给我', 422)
 
     async def packet_message(self, event, forward, text):
+        from telethon import Button
+
         source, message_id = self.packet_source(forward, text)
         preview = await preview_packet(self.runtime, source, message_id)
         task = preview.task
