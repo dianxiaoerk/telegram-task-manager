@@ -1,4 +1,4 @@
-name: Rebuild
+name: V3
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   backend:
-    name: Rebuilt backend / Python 3.12
+    name: V3 backend / Python 3.12
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -21,13 +21,15 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements-ubuntu.lock
+      - run: python scripts/check_repository.py
+      - run: python -m compileall -q task_manager scripts tests_v3
       - name: Install locked dependencies
         run: python -m pip install --require-hashes -r requirements-ubuntu.lock
-      - name: Run rebuilt backend tests
+      - name: Run V3 backend tests
         run: python -B -m unittest discover -s tests_v3 -p 'test_*.py' -v
 
   frontend:
-    name: Rebuilt frontend / Node.js 26
+    name: V3 frontend / Node.js 26
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -45,3 +47,9 @@ jobs:
         run: npm --prefix web test
       - name: Typecheck and build frontend
         run: npm --prefix web run build
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r requirements-ubuntu.lock
+      - run: python -B -m scripts.smoke_http

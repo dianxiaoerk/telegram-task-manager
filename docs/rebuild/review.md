@@ -1,6 +1,6 @@
 # V3 产品、架构与代码复核
 
-日期为 2026-12-17。此次产品和架构判断以 V3 的设计、API、M1 验收范围及当前实现为准。旧版测试按仓库维护约定用于回归检查，未用旧版产品结构作为 V3 设计依据。远端 E2E 测试修复提交为 `4cb914d`，只改测试配置和测试用例。
+日期为 2026-12-17。此次产品和架构判断以 V3 的设计、API、M1 验收范围及当前实现为准。本页仅记录当日验收，现行命令见仓库首页。远端 E2E 测试修复提交为 `4cb914d`，只改测试配置和测试用例。
 
 ## 产品设计
 
@@ -55,7 +55,7 @@ V3 使用单进程 aiohttp 服务、SQLite 持久状态和 React/TypeScript 前�
 | --- | --- |
 | `.venv/bin/python -B -m unittest discover -s tests_v3 -p 'test_*.py'` | 277 项通过 |
 | `.venv/bin/python -B -m unittest discover -s tests -p 'test_*.py'` | 365 项通过 |
-| `.venv/bin/python -B tests/smoke_http.py` | HTTP 冒烟通过 |
+| 历史 HTTP 冒烟（已退役） | HTTP 冒烟通过 |
 | `npm --prefix web run test` | 41 项通过 |
 | `npm --prefix web run build` | typecheck 与 Vite 生产构建通过 |
 | `E2E_BASE_URL=http://127.0.0.1:5173 npm --prefix web run test:e2e -- --workers=2` | 本机 Vite 页面连接生产主机 V3 demo API，34 项中 33 项通过，1 项在桌面项目按设计跳过。仅触摸屏测试在手机项目中通过。 |
