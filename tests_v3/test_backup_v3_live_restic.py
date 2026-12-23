@@ -51,7 +51,10 @@ class ResticLiveBackupTests(unittest.TestCase):
         def runner(command, **kwargs):
             commands.append(command)
             stdout = ''
+            if 'snapshots' in command:
+                stdout = json.dumps([dict(id='snapshot-1', paths=[str(snapshot)], tags=['tgm-v3.0.0'])])
             if 'backup' in command:
+                self.assertIn('tgm-v3.0.0', command)
                 self.assertEqual(commands[-2][1:], ['thaw', 'tgm-v3-live.service'])
                 self.assertEqual(command[-1], str(snapshot))
                 manifest = verify_snapshot(snapshot)
@@ -64,7 +67,7 @@ class ResticLiveBackupTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr='')
 
         result = backup_v3_live_restic.backup(
-            runner=runner, data_dir=self.data_dir, state_dir=self.state_dir)
+            runner=runner, data_dir=self.data_dir, state_dir=self.state_dir, tag='tgm-v3.0.0')
 
         self.assertEqual(result, {'snapshot_id': 'snapshot-1', 'host': 'oci-phoenix-arm', 'tag': 'tgm-v3-live'})
         systemctl_operations = [command[1] for command in commands
@@ -75,6 +78,25 @@ class ResticLiveBackupTests(unittest.TestCase):
                                            '--keep-monthly', '6'])
         self.assertFalse(snapshot.exists())
         self.assertTrue(pending.exists())
+
+
+    def test_offline_requires_instance_lock_and_readback_before_forget(self):
+        commands = []
+
+        def runner(command, **kwargs):
+            commands.append(command)
+            stdout = json.dumps(dict(message_type='summary', snapshot_id='abc')) if 'backup' in command else '[]'
+            return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr='')
+
+        with self.assertRaisesRegex(RuntimeError, 'readback'):
+            backup_v3_live_restic.backup(runner=runner, data_dir=self.data_dir,
+                                         state_dir=self.state_dir, offline=True)
+        self.assertEqual([c[3] for c in commands], ['backup', 'snapshots'])
+        with backup_v3_live_restic._instance_lock(self.data_dir):
+            with self.assertRaisesRegex(ValueError, '实例锁'):
+                backup_v3_live_restic.backup(runner=runner, data_dir=self.data_dir,
+                                             state_dir=self.state_dir, offline=True)
+        self.assertEqual(len(commands), 2)
 
     def test_thaws_if_local_copy_fails(self):
         commands = []

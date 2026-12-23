@@ -1,0 +1,14 @@
+[Unit]
+Description=Pull a verified Task Manager release once
+After=network-online.target
+[Service]
+Type=oneshot
+User=tgm-deploy
+EnvironmentFile=-/etc/tgm-deploy/lock.env
+ExecStart=/usr/bin/python3.12 -IB /usr/local/lib/tgm-v3/deploy/entry.py
+TimeoutStartSec=150min
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/tgm-v3 /run/lock
+PrivateTmp=true
+ProtectHome=true

@@ -1,5 +1,5 @@
 [Unit]
-Description=Telegram Task Manager V3 live account test
+Description=Telegram Task Manager V3 live
 After=network-online.target
 Wants=network-online.target
 
@@ -7,12 +7,14 @@ Wants=network-online.target
 Type=simple
 User=tgm-v3-live
 Group=tgm-v3-live
-WorkingDirectory=/opt/tgm-v3-test/app
+WorkingDirectory=/opt/tgm-v3/current
 StateDirectory=tgm-v3-live
 StateDirectoryMode=0700
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TGM_DRAIN_FILE=/opt/tgm-v3/drain
+TimeoutStopSec=120s
 EnvironmentFile=/etc/tgm-v3-live/app.env
-ExecStart=/opt/tgm-v3-test/venv/bin/python -m task_manager --data-dir /var/lib/tgm-v3-live --host 127.0.0.1 --port 20228
+ExecStart=/opt/tgm-v3/current/venv/bin/python -m task_manager --data-dir /var/lib/tgm-v3-live --host 127.0.0.1 --port 20228
 Restart=on-failure
 RestartSec=3
 UMask=0077

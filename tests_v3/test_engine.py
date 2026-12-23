@@ -44,6 +44,19 @@ class EngineCase(unittest.IsolatedAsyncioTestCase):
 
 
 class EngineTests(EngineCase):
+    async def test_drain_finishes_accepted_steps_but_refuses_new_runs(self):
+        task = self.task(steps=[{'type': 'wait', 'seconds': .04}, {'type': 'send', 'text': 'finish'}])
+        run = await self.engine.enqueue(task['id'], task['revision'], 'before', 'manual')
+        await asyncio.sleep(.005)
+        self.engine.draining = lambda: True
+        self.assertFalse(self.engine.idle)
+        with self.assertRaises(DomainError):
+            await self.engine.enqueue(task['id'], task['revision'], 'during', 'manual')
+        self.assertEqual((await self.settle(run['id']))['status'], 'submitted')
+        self.assertEqual(self.gateway.calls[0]['text'], 'finish')
+        await asyncio.sleep(0)
+        self.assertTrue(self.engine.idle)
+
     async def test_each_random_sign_step_draws_and_records_one_send(self):
         choices = ['签到', '早上好']
         task = self.task(steps=[{'type': 'send', 'choices': choices},

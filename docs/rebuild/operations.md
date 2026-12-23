@@ -1,6 +1,6 @@
 # 新版运行与恢复
 
-当前为开发版本 3.0.0-dev.3。本文记录演示环境和正式适配器的配置方式。真实账号测试环境使用独立的 live 工作区。
+源码保留开发标识，发布版本和提交见 `/api/health`。正式接管、共享锁和回退见[发布手册](../RELEASE.md)。本文记录演示环境和正式适配器的配置方式。真实账号测试环境使用独立的 live 工作区。
 
 ## 运行
 
@@ -71,7 +71,7 @@
 
 ## 长期备份与恢复要求
 
-数据库、应用数据、账号 session 和服务状态备份保存到 Cloudflare R2，密钥、接入配置和文档备份保存到 iCloud 服务器/。正式测试实例通过 `tgm-v3-live-backup.timer` 调用 `scripts/backup_v3_live_restic.py`，使用独立的 `tgm-v3-live` 标签。Restic 恢复出的快照支持下方的 verify 和 restore 操作。
+数据库、应用数据、账号 session 和服务状态备份保存到 Cloudflare R2，密钥、接入配置和文档备份保存到 iCloud 服务器/。受管实例通过 `tgm-v3-live-backup.timer` 持共享锁调用独立安装的快照单元，使用独立的 `tgm-v3-live` 标签。Restic 恢复出的快照支持下方的 verify 和 restore 操作。
 
 ### 本地一致快照
 

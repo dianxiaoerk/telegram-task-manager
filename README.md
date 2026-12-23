@@ -2,6 +2,8 @@
 
 本仓库维护 V3。产品与架构见 [新版设计](docs/rebuild/design.md)，接口见 [API](docs/rebuild/api.md)，功能与验收边界见 [覆盖清单](docs/rebuild/acceptance.md)。运行入口是 `python -m task_manager`，网页源码是 `web/`。
 
+正式版本从 3.0.0 起，主线检查通过后由 GitHub Actions 发布。安装、模拟拉取、备份、手动回退和验收见 [V3 发布手册](docs/RELEASE.md)。
+
 ## 新版本地演示
 
 要求 Python 3.12、Node >=22.12。下面的演示只使用合成账号、虚拟 Telegram 客户端和独立数据库，不需要 Telegram 凭据。

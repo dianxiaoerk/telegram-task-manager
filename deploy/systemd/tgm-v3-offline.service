@@ -1,0 +1,21 @@
+[Unit]
+Description=Back up Telegram Task Manager V3 live state to the existing encrypted R2 repository
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/usr/local/lib/tgm-v3
+EnvironmentFile=/etc/abc1-phoenix-backup/recovery.env
+Environment=RESTIC_CACHE_DIR=/var/cache/tgm-v3-live-restic
+StateDirectory=tgm-v3-live-backup
+StateDirectoryMode=0700
+CacheDirectory=tgm-v3-live-restic
+CacheDirectoryMode=0700
+ExecStart=/usr/bin/python3.12 -ISB /usr/local/lib/tgm-v3/deploy/snapshot.py --offline
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tgm-v3-live/.instance.lock
+ProtectHome=true

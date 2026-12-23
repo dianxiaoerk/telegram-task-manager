@@ -1,23 +1,14 @@
 [Unit]
-Description=Back up Telegram Task Manager V3 live test state to the existing encrypted R2 repository
-Requisite=tgm-v3-live.service
-After=tgm-v3-live.service
-
+Description=Schedule a serialized V3 snapshot
 [Service]
 Type=oneshot
-User=root
-WorkingDirectory=/opt/tgm-v3-test/app
-EnvironmentFile=/etc/abc1-phoenix-backup/recovery.env
-Environment=RESTIC_CACHE_DIR=/var/cache/tgm-v3-live-restic
-StateDirectory=tgm-v3-live-backup
-StateDirectoryMode=0700
-CacheDirectory=tgm-v3-live-restic
-CacheDirectoryMode=0700
-ExecStart=/opt/tgm-v3-test/venv/bin/python -B -m scripts.backup_v3_live_restic
-ExecStopPost=-/usr/bin/systemctl thaw tgm-v3-live.service
-TimeoutStartSec=30min
-UMask=0077
+User=tgm-deploy
+Environment=TGM_DEPLOY_LOCK=/run/lock/oci-app-deploy.lock
+EnvironmentFile=-/etc/tgm-deploy/lock.env
+ExecStart=/usr/bin/flock -w 5400 ${TGM_DEPLOY_LOCK} /usr/bin/systemctl --no-ask-password start tgm-v3-snapshot.service
+TimeoutStartSec=125min
 NoNewPrivileges=true
-PrivateTmp=true
 ProtectSystem=strict
+ReadWritePaths=/run/lock
+PrivateTmp=true
 ProtectHome=true

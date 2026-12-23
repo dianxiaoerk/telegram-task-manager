@@ -1,0 +1,10 @@
+polkit.addRule(function(action, subject) {
+    if (subject.user !== "tgm-deploy" || action.id !== "org.freedesktop.systemd1.manage-units")
+        return;
+    var unit = action.lookup("unit"), verb = action.lookup("verb");
+    var starts = ["tgm-v3-build.service", "tgm-v3-check.service", "tgm-v3-live.service",
+                  "tgm-v3-offline.service", "tgm-v3-snapshot.service"];
+    if ((verb === "start" && starts.indexOf(unit) >= 0) ||
+        (verb === "stop" && unit === "tgm-v3-live.service"))
+        return polkit.Result.YES;
+});

@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = '3.0.0-dev.3'
+from .build import VERSION
+
 TASK_FIELDS = frozenset({
     'name', 'kind', 'account_id', 'target', 'enabled', 'schedule', 'steps',
     'match', 'reply',

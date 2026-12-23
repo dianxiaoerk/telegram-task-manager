@@ -21,6 +21,7 @@ class Settings:
     secure_cookie: bool = False
     public_origin: str | None = None
     web_dir: Path = Path(__file__).resolve().parents[1] / 'web' / 'dist'
+    drain_file: Path | None = None
     seed_demo: bool = True
     ai_base: str = ''
     ai_model: str = ''
@@ -63,6 +64,7 @@ class Settings:
                     or not re.fullmatch(r'[1-9][0-9]{0,15}', bot_admin)):
                 raise ValueError('管理 Bot 需要合法的令牌和管理员 Telegram 数字 ID')
         return cls(mode=mode, data_dir=Path(data_dir or os.environ.get('TGM_DATA_DIR', f'var/v3-{mode}')).expanduser().resolve(),
+                   drain_file=Path(os.environ['TGM_DRAIN_FILE']) if not demo and os.getenv('TGM_DRAIN_FILE') else None,
                    ai_base=os.environ.get('TGM_AI_BASE', '').strip().rstrip('/') if not demo else '',
                    ai_model=os.environ.get('TGM_AI_MODEL', '').strip() if not demo else '',
                    ai_key=os.environ.get('TGM_AI_KEY', '').strip() if not demo else '',
