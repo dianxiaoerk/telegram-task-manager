@@ -11,14 +11,16 @@ from unittest.mock import Mock, patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from deploy.check import check
-from deploy.host import Deployment, Host, exclusive, notify, systemctl
+from deploy.host import Deployment, Host, exclusive, notify, shared_owner, systemctl
 from deploy.release import (BUILD, LOCK, MANIFEST, REPO, WORKFLOW, assets, digest, encode, filename,
                             pack, select, unpack, verify)
 from deploy.source import GitHub
 from scripts import publish
+from scripts.check_repository import private_path
 from task_manager.api import create_app
 from task_manager.backup import create_snapshot, restore_snapshot
 from task_manager.config import Settings
+from task_manager.runtime import Runtime
 from task_manager.store import Store
 
 SHA = 'a' * 40
@@ -92,6 +94,47 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(wrong, V, SHA, digest(wrong[MANIFEST]))
 
+    def test_asset_redirect_drops_token_and_blocks_untrusted_destinations(self):
+        source = GitHub('fixture-only')
+        origin, cdn = Mock(), Mock()
+        response = origin.getresponse.return_value
+        response.status = 302
+        response.getheader.return_value = 'https://release-assets.githubusercontent.com/file?fixture=1'
+        cdn.getresponse.return_value.status = 200
+        cdn.getresponse.return_value.read.return_value = b'artifact'
+        with patch('deploy.source.HTTPSConnection', side_effect=[origin, cdn]) as connect:
+            self.assertEqual(source.request('releases/assets/1', binary=True), b'artifact')
+            self.assertEqual([call.args[0] for call in connect.call_args_list],
+                             ['api.github.com', 'release-assets.githubusercontent.com'])
+        self.assertEqual(origin.request.call_args.kwargs['headers']['Authorization'], 'Bearer fixture-only')
+        self.assertNotIn('Authorization', cdn.request.call_args.kwargs['headers'])
+        for url in ('http://objects.githubusercontent.com/file', 'https://objects.githubusercontent.com.bad.test/',
+                    'https://objects.githubusercontent.com@bad.test/', 'https://api.github.com/'):
+            response.getheader.return_value = url
+            with patch('deploy.source.HTTPSConnection', return_value=origin) as connect, self.assertRaises(ValueError):
+                source.request('releases/assets/1', binary=True)
+            self.assertEqual(connect.call_count, 1)
+
+    def test_example_configuration_is_not_exempt_from_scanning(self):
+        for name in ('.env.example', 'web/.env.example', 'example.env', 'private/.env'):
+            self.assertTrue(private_path(name))
+
+    def test_shared_lock_contract_matches_tmpfiles_and_units(self):
+        base = Path(__file__).resolve().parents[1] / 'deploy'
+        lock = '/run/lock/oci-app-deploy.lock'
+        self.assertEqual((base / 'oci-app-deploy.conf').read_text().strip(),
+                         f'f {lock} 0660 root oci-app-deploy -')
+        for name in ('live-backup', 'pull'):
+            unit = (base / 'systemd' / f'tgm-v3-{name}.service').read_text()
+            self.assertIn('SupplementaryGroups=oci-app-deploy', unit)
+            self.assertIn(lock, next(line for line in unit.splitlines() if line.startswith('ReadWritePaths=')))
+        with patch('deploy.host.grp.getgrnam', return_value=Mock(gr_gid=42)):
+            info = dict(st_mode=0o100660, st_gid=42, st_uid=0)
+            shared_owner(Mock(**info))
+            for change in (dict(st_mode=0o100666), dict(st_gid=1), dict(st_uid=1)):
+                with self.assertRaises(ValueError):
+                    shared_owner(Mock(**(info | change)))
+
     def test_independent_actions_receipt_required(self):
         source = GitHub('')
         bundle = assets(V, SHA, pack(files(), V, SHA))
@@ -99,9 +142,11 @@ class ReleaseTests(unittest.TestCase):
         objects = list(bundle.values())
         entries = [dict(id=i, name=k, size=len(v), state='uploaded', digest='sha256:' + digest(v))
                    for i, (k, v) in enumerate(bundle.items())]
-        run = dict(id=7, head_branch='main', path=WORKFLOW, event='push', conclusion='success',
+        run = dict(id=7, run_attempt=2, status='completed', head_branch='main', path=WORKFLOW, event='push', conclusion='success',
                    head_sha=SHA, repository=dict(full_name=REPO), head_repository=dict(full_name=REPO))
-        job = dict(name='V3 release ' + receipt, conclusion='success', head_sha=SHA)
+        job = dict(name='V3 receipt ' + receipt, status='completed', conclusion='success',
+                   head_sha=SHA, run_id=7, run_attempt=2)
+        publication = job | dict(name='V3 release')
 
         def request(path, binary=False):
             if binary:
@@ -110,12 +155,19 @@ class ReleaseTests(unittest.TestCase):
                 return dict(tag_name='v' + V, draft=False, prerelease=False, assets=entries)
             if path.startswith('actions/workflows/'):
                 return {'workflow_runs': [run]}
-            return {'jobs': [job]}
+            return {'jobs': [job, publication]}
 
         source.request = request
         self.assertEqual(source.fetch(V, SHA), files())
+        for value in (None, 'sha256:' + '0' * 64):
+            with patch.dict(entries[0], digest=value), self.assertRaises(ValueError):
+                source.fetch(V, SHA)
         for target, changes in ((run, dict(event='pull_request')), (run, dict(head_branch='other')),
-                                (run, dict(path='fake.yml')), (job, dict(name='V3 release ' + '0' * 64)),
+                                (run, dict(path='fake.yml')), (job, dict(name='V3 receipt ' + '0' * 64)),
+                                (job, dict(name='V3 receipt ${{ needs.frontend.outputs.receipt }}')),
+                                (job, dict(run_attempt=1)), (job, dict(run_id=6)),
+                                (publication, dict(conclusion='skipped')), (job, dict(conclusion='skipped')),
+                                (publication, dict(status='in_progress')), (run, dict(status='queued')),
                                 (job, dict(conclusion='failure')), (job, dict(head_sha='b' * 40))):
             with patch.dict(target, changes), self.assertRaises(ValueError):
                 source.fetch(V, SHA)
@@ -155,6 +207,8 @@ class DeploymentTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.lock = self.root / 'shared.lock'
         self.lock.touch()
+        # Test uid/group differ from the privileged tmpfiles owner.
+        self.enterContext(patch('deploy.host.shared_owner'))
         (self.root / 'releases').mkdir()
         self.data = self.root / 'external.sqlite3'
         self.data.write_bytes(b'old')
@@ -240,6 +294,81 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.current(), '3.0.5')
         self.assertEqual(self.data.read_bytes(), b'old')
 
+    def test_offline_failure_has_fixed_non_sensitive_payload(self):
+        self.source.head.side_effect = OSError('private details')
+        with self.assertRaises(OSError):
+            self.deployment.run()
+        self.report.assert_called_once_with('failed', 'unknown')
+        self.host.stop.assert_not_called()
+        self.report.reset_mock()
+        with self.assertRaises(OSError):
+            self.deployment.run(dry=True)
+        self.report.assert_not_called()
+
+    def test_retry_requires_same_failed_version_and_commit_and_new_backup(self):
+        target = '3.0.1'
+        self.host.start.side_effect = [RuntimeError('startup'), None]
+        with self.assertRaises(RuntimeError):
+            self.deployment.run()
+        self.host.start.side_effect = None
+        self.host.reset_mock()
+        self.source.fetch.reset_mock()
+        self.assertEqual(self.deployment.run(), 'skip')
+        with self.assertRaises(ValueError):
+            self.deployment.run(retry='3.0.2')
+        self.source.head.return_value = (target, 'c' * 40)
+        with self.assertRaises(ValueError):
+            self.deployment.run(retry=target)
+        self.source.fetch.assert_not_called()
+        self.host.stop.assert_not_called()
+        self.target(1)
+        self.host.backup.side_effect = RuntimeError('unavailable')
+        with self.assertRaises(RuntimeError):
+            self.deployment.run(retry=target)
+        self.host.stop.assert_not_called()
+        self.assertEqual(self.deployment.run(), 'skip')
+        self.host.backup.side_effect = None
+        self.assertEqual(self.deployment.run(retry=target), 'deployed')
+        self.assertEqual(self.current(), target)
+        self.assertEqual(self.source.fetch.call_count, 2)
+        self.assertEqual(self.host.backup.call_count, 3)
+        self.assertNotIn(target, self.deployment.state['failed'])
+        with self.assertRaises(ValueError):
+            self.deployment.run(retry=target)
+
+    def test_enabled_account_offline_rolls_back_and_disabled_is_exempt(self):
+        runtime = Runtime(Settings())
+        runtime.store, runtime.gateway, runtime.engine, runtime.qr = Mock(), Mock(), Mock(), Mock()
+        runtime.engine.idle, runtime.qr.busy = True, False
+        account = dict(enabled=True, status='online', id='fixture')
+        runtime.store.list_accounts.return_value = [account, dict(enabled=False, status='offline')]
+        runtime.gateway.is_connected.return_value = False
+        self.assertFalse(runtime.health()['ready'])
+        runtime.gateway.is_connected.return_value = True
+        self.assertTrue(runtime.health()['ready'])
+        with patch.dict(account, status='offline'):
+            self.assertFalse(runtime.health()['ready'])
+        runtime.settings = Settings(control_bot_token='fixture')
+        self.assertFalse(runtime.health()['ready'])
+        runtime.control_bot = Mock(online=True)
+        self.assertTrue(runtime.health()['ready'])
+
+        def wait(version, record, draining):
+            if version != '3.0.1':
+                return
+            runtime.gateway.is_connected.return_value = False
+            response = runtime.health() | dict(status='ok', version=version, commit=record['commit'],
+                                              draining=draining, mode='live')
+            with patch('deploy.host.systemctl'), patch('deploy.host.get', return_value=encode(response)):
+                Host().wait(version, record, draining=draining, seconds=0)
+
+        self.host.wait.side_effect = wait
+        with self.assertRaisesRegex(RuntimeError, '验收失败'):
+            self.deployment.run()
+        self.assertEqual(self.current(), V)
+        self.report.assert_any_call('rolled_back', '3.0.1')
+        self.assertEqual(self.deployment.run(), 'skip')
+
     def test_unit_allowlist_and_health(self):
         with self.assertRaises(ValueError):
             systemctl('start', 'other.service')
@@ -270,6 +399,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             root = Path(tmp)
             live = root / 'live'
             live.mkdir()
+            (live / '.instance.lock').touch()
             store = Store(live / 'app.sqlite3', mode='live')
             store.close()
             settings = Settings(data_dir=live, mode='live', control_bot_token='fixture')

@@ -3,12 +3,13 @@ Description=Schedule a serialized V3 snapshot
 [Service]
 Type=oneshot
 User=tgm-deploy
+SupplementaryGroups=oci-app-deploy
 Environment=TGM_DEPLOY_LOCK=/run/lock/oci-app-deploy.lock
 EnvironmentFile=-/etc/tgm-deploy/lock.env
 ExecStart=/usr/bin/flock -w 5400 ${TGM_DEPLOY_LOCK} /usr/bin/systemctl --no-ask-password start tgm-v3-snapshot.service
 TimeoutStartSec=125min
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/run/lock
+ReadWritePaths=/run/lock/oci-app-deploy.lock
 PrivateTmp=true
 ProtectHome=true

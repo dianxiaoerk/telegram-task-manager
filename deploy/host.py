@@ -1,6 +1,7 @@
 """Single pull transaction. Runs as tgm-deploy, never imports a release."""
 from contextlib import contextmanager
 import fcntl
+import grp
 from http.client import HTTPConnection
 import json
 import os
@@ -27,13 +28,20 @@ CLEAN = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': '/nonexistent'}
 CONTRACT = ('config.py', 'database.py', 'accounts/sessions.py', 'backup.py')
 
 
+def shared_owner(info):
+    require(info.st_uid == 0 and info.st_gid == grp.getgrnam('oci-app-deploy').gr_gid
+            and stat.S_IMODE(info.st_mode) == 0o660, '共享锁需要 root:oci-app-deploy 0660')
+
+
 @contextmanager
 def exclusive(path):
     fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        shared_owner(info)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(os.path.samestat(info, os.lstat(path)), '共享锁已被替换')
         yield
     finally:
         os.close(fd)
@@ -238,13 +246,17 @@ class Deployment:
                 del self.state['known'][version]
         self.save()
 
-    def run(self, *, dry=False, rollback=None, bootstrap=False):
+    def run(self, *, dry=False, rollback=None, bootstrap=False, retry=None):
         version = None
         with exclusive(self.lock):
             try:
                 self.state = (json.loads(self.state_file.read_bytes()) if self.state_file.exists()
                               else dict(known={}, good=[], failed=[], highest=None))
                 state = self.state
+                if retry is not None:
+                    number(retry)
+                    require(not (dry or rollback or bootstrap) and retry in state['failed']
+                            and retry in state['known'] and 'pending' not in state, '无可重试的失败记录')
                 if 'pending' in state:
                     require(not dry, '发现未完成切换，请先恢复')
                     self.rollback_pending()
@@ -256,7 +268,7 @@ class Deployment:
                     require(self.current.is_symlink() and self.current.readlink() == self.path(old))
                     self.read(old)
                 else:
-                    require((dry or bootstrap) and not os.path.lexists(self.current), '首发需人工接管')
+                    require((dry or bootstrap or retry) and not os.path.lexists(self.current), '首发需人工接管')
                 if rollback:
                     number(rollback)
                     require(rollback in state['good'][1:], '回退版本不在已验收集合')
@@ -267,7 +279,11 @@ class Deployment:
                     if not target:
                         return 'skip'
                     version, sha = target
-                    if version in state['failed'] or (state['highest'] and number(version) <= number(state['highest'])):
+                    if retry is not None:
+                        require(version == retry and state['known'][version]['commit'] == sha,
+                                '失败版本已不是同一主线提交')
+                    if ((version in state['failed'] and retry is None)
+                            or (state['highest'] and number(version) <= number(state['highest']))):
                         return 'skip'
                     files = self.source.fetch(version, sha)
                 if dry:
@@ -304,6 +320,8 @@ class Deployment:
                     state['good'] = [version] + [v for v in state['good'] if v != version]
                     if not rollback:
                         state['highest'] = version
+                    if retry is not None:
+                        state['failed'].remove(retry)
                     state.pop('pending')
                     self.save()
                 finally:
@@ -314,5 +332,5 @@ class Deployment:
                 return 'deployed'
             except Exception:
                 if not dry:
-                    self.report('failed', version)
+                    self.report('failed', version or 'unknown')
                 raise

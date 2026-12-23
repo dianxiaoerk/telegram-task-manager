@@ -22,7 +22,7 @@ class GitHub:
         for attempt in range(2):
             connection = HTTPSConnection(host, timeout=30)
             try:
-                connection.request('GET', target, headers=headers)
+                connection.request('GET', target, headers=headers.copy())
                 response = connection.getresponse()
                 if response.status == 302 and binary and not attempt:
                     url = urlsplit(response.getheader('Location'))
@@ -53,12 +53,14 @@ class GitHub:
         query = f'actions/workflows/rebuild.yml/runs?branch=main&event=push&status=success&head_sha={sha}&per_page=100'
         for run in self.request(query)['workflow_runs']:
             if (run['path'] != WORKFLOW or run['head_sha'] != sha or run['event'] != 'push'
-                    or run['head_branch'] != 'main' or run['conclusion'] != 'success'
+                    or run['head_branch'] != 'main' or run['status'] != 'completed' or run['conclusion'] != 'success'
                     or run['repository']['full_name'] != REPO or run['head_repository']['full_name'] != REPO):
                 continue
             jobs = self.request(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")['jobs']
-            if any(j['name'] == f'V3 release {receipt}' and j['conclusion'] == 'success'
-                   and j['head_sha'] == sha for j in jobs):
+            successes = {j['name'] for j in jobs if j['status'] == 'completed' and j['conclusion'] == 'success'
+                         and j['head_sha'] == sha and j['run_id'] == run['id']
+                         and j['run_attempt'] == run['run_attempt']}
+            if {'V3 release', f'V3 receipt {receipt}'} <= successes:
                 return True
         return False
 

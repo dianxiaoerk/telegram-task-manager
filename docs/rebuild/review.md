@@ -54,7 +54,7 @@ V3 使用单进程 aiohttp 服务、SQLite 持久状态和 React/TypeScript 前�
 | 命令 | 结果 |
 | --- | --- |
 | `.venv/bin/python -B -m unittest discover -s tests_v3 -p 'test_*.py'` | 277 项通过 |
-| `.venv/bin/python -B -m unittest discover -s tests -p 'test_*.py'` | 365 项通过 |
+| 历史第二版专属回归（已退役，现行命令见[仓库首页](../../README.md)） | 当时 365 项通过 |
 | 历史 HTTP 冒烟（已退役） | HTTP 冒烟通过 |
 | `npm --prefix web run test` | 41 项通过 |
 | `npm --prefix web run build` | typecheck 与 Vite 生产构建通过 |

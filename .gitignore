@@ -24,7 +24,6 @@ test-results/
 .env.*
 *.env
 *.env.*
-!.env.example
 *.pem
 *.key
 *.p12

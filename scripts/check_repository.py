@@ -24,8 +24,6 @@ def private_path(name):
     base = path.name.lower()
     if any(part in PRIVATE_PARTS for part in path.parts):
         return True
-    if base == ".env.example":
-        return False
     return (base == ".env" or base.startswith(".env.") or base.endswith(".env")
             or ".env." in base or ".session" in base
             or re.search(r"\.(?:db|sqlite3?)(?:-|$)", base) is not None

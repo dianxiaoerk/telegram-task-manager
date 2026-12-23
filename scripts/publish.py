@@ -100,6 +100,7 @@ def main():
     else:
         require(sys.argv[1:] == ['publish'] and version == os.environ['PLANNED_VERSION'])
         publish(version, sha, tags)
+        output(published='true')
 
 
 if __name__ == '__main__':

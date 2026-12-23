@@ -17,6 +17,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--rollback', metavar='X.Y.Z')
     mode.add_argument('--bootstrap', action='store_true')
+    mode.add_argument('--retry-failed', metavar='X.Y.Z', help='仅重试已核准且提交未变的失败版本')
     mode.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     require(os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == 'tgm-deploy')
@@ -32,7 +33,7 @@ def main():
     source = GitHub(token.read_text().strip() if token.exists() else '')
     try:
         result = Deployment(source, Host(), lock=lock).run(
-            dry=args.dry_run, rollback=args.rollback, bootstrap=args.bootstrap)
+            dry=args.dry_run, rollback=args.rollback, bootstrap=args.bootstrap, retry=args.retry_failed)
         print(result or 'recovered')
     except BlockingIOError:
         print('已有部署或备份，留待下次执行')

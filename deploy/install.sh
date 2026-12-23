@@ -8,7 +8,8 @@ if [ -z "$prefix" ]; then
     id tgm-deploy >/dev/null
     id tgm-build >/dev/null
     id tgm-v3-live >/dev/null
-    getent group oci-app-deploy >/dev/null
+    getent group oci-app-deploy >/dev/null || groupadd --system oci-app-deploy
+    usermod -aG oci-app-deploy tgm-deploy
 fi
 base="$prefix/usr/local/lib/tgm-v3"
 for path in deploy scripts task_manager/accounts; do
