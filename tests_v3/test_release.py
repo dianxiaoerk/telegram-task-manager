@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -179,6 +180,18 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(address, '/run/tgm-notify/events.sock')
             self.assertEqual(json.loads(data), dict(application='telegram-task-manager', event='rolled_back', version=V))
 
+    def test_upload_pins_github_host_and_release_id_and_never_redirects(self):
+        with patch('scripts.publish.HTTPSConnection') as connect, patch.dict('os.environ', GH_TOKEN='fixture'):
+            client = connect.return_value
+            client.getresponse.return_value.status = 302
+            with self.assertRaises(OSError):
+                publish.upload(42, MANIFEST, b'example')
+            connect.assert_called_once_with('uploads.github.com', timeout=60)
+            client.request.assert_called_once()
+            self.assertEqual(client.request.call_args.args[:3],
+                             ('POST', f'/repos/{REPO}/releases/42/assets?name={MANIFEST}', b'example'))
+            client.close.assert_called_once()
+
     def test_tag_must_match_main(self):
         source = GitHub('')
         ref = dict(type='commit', sha=SHA)
@@ -186,18 +199,160 @@ class ReleaseTests(unittest.TestCase):
                                                                'object': dict(type='commit', sha='b' * 40)}]])
         self.assertIsNone(source.head())
 
+
+class PublisherTests(unittest.TestCase):
+    """Exercise the publisher without a token, repository writes or network calls."""
+
+    def setUp(self):
+        self.bundle = assets(V, SHA, pack(files(), V, SHA))
+        self.bot = dict(login='github-actions[bot]', id=41898282)
+        self.release = dict(id=42, tag_name='v' + V, target_commitish=SHA, draft=True,
+                            prerelease=False, name='任务管理器 v' + V, author=self.bot, assets=[],
+                            body=f'## 更新记录\n\n- 测试\n- 前端和后端来自同一提交 `{SHA}`。\n'
+                                 f'- 下载 {filename(V)} 后按 SHA256SUMS 校验。')
+        self.listings = [[self.release]]
+        self.pages = []
+        self.created = self.patched = 0
+        self.uploads = []
+        self.reads = 0
+        self.main = self.tag = SHA
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(publish, 'OUT', Path(tmp)))
+        self.enterContext(patch.dict('os.environ', RECEIPT=digest(self.bundle[MANIFEST])))
+        self.enterContext(patch.object(publish, 'git', return_value='测试'))
+        self.enterContext(patch.object(publish, 'gh', side_effect=AssertionError('unexpected gh call')))
+        self.enterContext(patch.object(publish, 'api', side_effect=self.api))
+        self.enterContext(patch.object(publish, 'upload', side_effect=self.upload))
+        self.enterContext(patch('time.sleep'))
+        for name, data in self.bundle.items():
+            (Path(tmp) / name).write_bytes(data)
+
+    def asset(self, name):
+        data = self.bundle[name]
+        return dict(name=name, digest='sha256:' + digest(data), size=len(data), state='uploaded',
+                    uploader=self.bot)
+
+    def api(self, path, *args):
+        if path == 'git/refs':
+            self.assertIn('ref=refs/tags/v' + V, args)
+            self.assertIn('sha=' + SHA, args)
+            if getattr(self, 'lost_tag', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+            return {}
+        if path == 'git/ref/tags/v' + V:
+            return {'object': dict(type='commit', sha=self.tag)}
+        if path == 'git/ref/heads/main':
+            return {'object': dict(type='commit', sha=self.main)}
+        if path == 'releases?per_page=100':
+            self.assertEqual(args, ('--paginate', '--slurp'))
+            return self.pages.pop(0) if self.pages else self.listings
+        if path == 'releases':
+            self.created += 1
+            self.assertIn('draft=true', args)
+            self.assertIn('target_commitish=' + SHA, args)
+            if getattr(self, 'lost_create', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+            return self.release.copy()
+        self.assertEqual(path, 'releases/42')
+        if args:
+            self.assertIn('PATCH', args)
+            self.assertIn('draft=false', args)
+            self.assertEqual(len(self.release['assets']), 3)
+            self.patched += 1
+            self.release['draft'] = False
+            if getattr(self, 'lost_edit', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+        else:
+            self.reads += 1
+            if self.reads == 1 and getattr(self, 'miss', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+        return self.release.copy()
+
+    def upload(self, release_id, name, data):
+        self.assertEqual(release_id, 42)
+        self.assertEqual(self.bundle[name], data)
+        self.uploads.append(name)
+        self.release['assets'].append(self.asset(name))
+        if getattr(self, 'lost_upload', False):
+            raise OSError('response lost')
+
+    def run_publish(self):
+        publish.publish(V, SHA, {'v' + V: SHA})
+
     def test_published_rerun_does_not_edit_release(self):
-        bundle = assets(V, SHA, pack(files(), V, SHA))
-        release = dict(tag_name='v' + V, draft=False, prerelease=False,
-                       assets=[dict(name=k, digest='sha256:' + digest(v)) for k, v in bundle.items()])
-        with tempfile.TemporaryDirectory() as tmp, patch.object(publish, 'OUT', Path(tmp)), \
-                patch.dict('os.environ', RECEIPT=digest(bundle[MANIFEST])), \
-                patch.object(publish, 'api', side_effect=[{'object': dict(type='commit', sha=SHA)}, [release]]), \
-                patch.object(publish, 'gh') as gh:
-            for name, data in bundle.items():
-                (Path(tmp) / name).write_bytes(data)
-            publish.publish(V, SHA, {'v' + V: SHA})
-            gh.assert_not_called()
+        self.release.update(target_commitish='main', draft=False,
+                            assets=[self.asset(name) for name in self.bundle])
+        self.run_publish()
+        self.assertEqual((self.created, self.patched, self.uploads), (0, 0, []))
+
+    def test_creation_uses_response_id_when_list_never_updates(self):
+        self.listings = [[]]
+        self.miss = True
+        publish.publish(V, SHA, {})
+        self.assertEqual((self.created, self.patched), (1, 1))
+        self.assertCountEqual(self.uploads, self.bundle)
+        self.assertGreaterEqual(self.reads, 3)
+
+    def test_paginated_partial_draft_and_idempotent_rerun(self):
+        self.listings = [[dict(tag_name='v2.0.0')], [self.release]]
+        self.release['assets'] = [self.asset(MANIFEST)]
+        self.run_publish()
+        self.run_publish()
+        self.assertEqual((self.created, self.patched), (0, 1))
+        self.assertCountEqual(self.uploads, self.bundle.keys() - {MANIFEST})
+
+    def test_lost_create_and_upload_responses_reconcile_by_id(self):
+        self.lost_tag = self.lost_create = self.lost_upload = self.lost_edit = True
+        self.pages = [[[]]] * 4
+        publish.publish(V, SHA, {})
+        self.assertEqual((self.created, self.patched), (1, 1))
+        self.assertCountEqual(self.uploads, self.bundle)
+
+    def test_temporarily_missing_draft_does_not_create_a_second_release(self):
+        self.pages = [[[]], [[]]]
+        self.run_publish()
+        self.assertEqual((self.created, self.patched), (0, 1))
+
+    def test_unconfirmed_upload_and_late_conflict_never_publish(self):
+        with patch.object(publish, 'upload', side_effect=OSError()) as send, self.assertRaises(ValueError):
+            self.run_publish()
+        send.assert_called_once()
+        self.pages = [self.listings, [[self.release | dict(id=77)]]]
+        with self.assertRaises(ValueError):
+            self.run_publish()
+        self.assertEqual(self.patched, 0)
+
+    def test_ambiguous_or_untrusted_draft_is_never_used(self):
+        for change in (dict(author=dict(login='other', id=1)), dict(target_commitish='b' * 40),
+                       dict(body='other commit'), dict(prerelease=True), dict(id='42'), dict(name='other')):
+            with patch.dict(self.release, change), self.assertRaises(ValueError):
+                self.run_publish()
+        self.listings = [[self.release], [self.release | dict(id=43)]]
+        with self.assertRaises(ValueError):
+            self.run_publish()
+        self.assertEqual((self.created, self.patched, self.uploads), (0, 0, []))
+
+    def test_wrong_asset_or_partial_public_release_refused(self):
+        entry = self.asset(MANIFEST)
+        for bad in ([entry, entry], [entry | dict(digest='sha256:' + '0' * 64)],
+                    [entry | dict(name='unexpected')], [entry | dict(uploader=dict(login='other', id=1))]):
+            with patch.dict(self.release, assets=bad), self.assertRaises(ValueError):
+                self.run_publish()
+        self.release.update(draft=False, assets=[entry])
+        with self.assertRaises(ValueError):
+            self.run_publish()
+        self.assertEqual((self.created, self.patched, self.uploads), (0, 0, []))
+
+    def test_main_or_tag_moves_before_publication(self):
+        for attr in ('main', 'tag'):
+            self.release['assets'] = []
+            with patch.object(self, attr, SHA):
+                def move(*args):
+                    self.upload(*args)
+                    setattr(self, attr, 'b' * 40)
+                with patch.object(publish, 'upload', side_effect=move), self.assertRaises(ValueError):
+                    self.run_publish()
+        self.assertEqual(self.patched, 0)
 
 
 class DeploymentTests(unittest.TestCase):
