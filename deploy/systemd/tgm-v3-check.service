@@ -1,0 +1,15 @@
+[Unit]
+Description=Check Task Manager configuration, schema and session bindings
+[Service]
+Type=oneshot
+User=tgm-v3-live
+EnvironmentFile=/etc/tgm-v3-live/app.env
+EnvironmentFile=-/etc/tgm-v3-live/bot.env
+ExecStart=/opt/tgm-v3/candidate/venv/bin/python -IB /usr/local/lib/tgm-v3/deploy/check.py
+ExecStart=/opt/tgm-v3/candidate/venv/bin/python -IB -c "import sys; sys.path.insert(0, '/opt/tgm-v3/candidate'); import task_manager.api, task_manager.control_bot, task_manager.r2"
+ProtectSystem=strict
+PrivateTmp=true
+PrivateNetwork=true
+ProtectHome=true
+NoNewPrivileges=true
+UMask=0077

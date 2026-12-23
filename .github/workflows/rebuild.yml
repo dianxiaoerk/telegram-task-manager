@@ -1,47 +1,153 @@
-name: Rebuild
+name: V3
 
 on:
   push:
     branches: ['**']
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'tgm-main-publish' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   backend:
-    name: Rebuilt backend / Python 3.12
+    name: V3 backend / Python 3.12
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements-ubuntu.lock
+      - run: python scripts/check_repository.py
+      - run: python -m compileall -q task_manager scripts tests_v3 deploy
       - name: Install locked dependencies
         run: python -m pip install --require-hashes -r requirements-ubuntu.lock
-      - name: Run rebuilt backend tests
+      - name: Run V3 backend tests
         run: python -B -m unittest discover -s tests_v3 -p 'test_*.py' -v
 
+  wal:
+    name: Read-only SQLite WAL / Linux ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          test "$(uname -m)" = aarch64
+          sh scripts/test_linux_wal.sh
+
   frontend:
-    name: Rebuilt frontend / Node.js 26
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      receipt: ${{ steps.package.outputs.receipt || steps.inspect.outputs.receipt }}
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    name: V3 frontend / Node.js 26
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       CI: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26'
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install locked frontend dependencies
-        run: npm --prefix web ci
+        run: npm --prefix web ci --ignore-scripts
       - name: Run frontend tests
         run: npm --prefix web test
       - name: Typecheck and build frontend
         run: npm --prefix web run build
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r requirements-ubuntu.lock
+      - run: python -B -m scripts.smoke_http
+      - id: inspect
+        name: Build and inspect a local package
+        run: |
+          python -B - <<'PY'
+          import os
+          from scripts.publish import collect, pack, verify, assets, digest, MANIFEST, output
+          version, sha = '3.0.0', os.environ['GITHUB_SHA']
+          result = assets(version, sha, pack(collect(version, sha), version, sha))
+          verify(result, version, sha, digest(result[MANIFEST]))
+          output(receipt=digest(result[MANIFEST]))
+          PY
+      - id: package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'dianxiaoerk/telegram-task-manager'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B -m scripts.publish prepare
+      - id: bundle
+        if: steps.package.outputs.receipt != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.run_attempt }}
+          path: releases/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: V3 release
+    needs: [backend, frontend, wal]
+    outputs:
+      published: ${{ steps.write.outputs.published }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'dianxiaoerk/telegram-task-manager' && needs.frontend.outputs.artifact != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.frontend.outputs.artifact }}
+          merge-multiple: true
+          path: releases/
+      - id: write
+        name: Verify, tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED_VERSION: ${{ needs.frontend.outputs.version }}
+          RECEIPT: ${{ needs.frontend.outputs.receipt }}
+        run: python3 -B -m scripts.publish publish
+
+  receipt:
+    name: V3 receipt ${{ needs.frontend.outputs.receipt }}
+    needs: [backend, frontend, wal, publish]
+    if: >-
+      !cancelled() && needs.backend.result == 'success' && needs.frontend.result == 'success' &&
+      needs.wal.result == 'success' &&
+      (github.event_name == 'pull_request' || github.ref != 'refs/heads/main' ||
+       (needs.publish.result == 'success' && needs.publish.outputs.published == 'true'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    timeout-minutes: 3
+    steps:
+      - name: Verify the expanded job name via the Actions API
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT: ${{ needs.frontend.outputs.receipt }}
+        run: |
+          [[ "$RECEIPT" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" |
+            jq -e --arg name "V3 receipt $RECEIPT" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+              'any(.jobs[]; .name == $name and .run_attempt == $attempt)'

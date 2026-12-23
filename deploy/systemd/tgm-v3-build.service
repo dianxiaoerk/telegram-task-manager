@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare hash-locked Task Manager dependencies
+[Service]
+Type=oneshot
+User=tgm-build
+StateDirectory=tgm-v3-venvs
+StateDirectoryMode=0755
+ExecStart=/usr/bin/python3.12 -IB /usr/local/lib/tgm-v3/deploy/build_env.py
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+TimeoutStartSec=15min
+UMask=0022

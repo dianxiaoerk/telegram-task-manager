@@ -81,6 +81,10 @@ class QrManager:
         self._closed = False
         self._close_task = None
 
+    @property
+    def busy(self):
+        return any(c.reserved or c.tasks or c.status in _ACTIVE for c in self._challenges.values())
+
     def _owner(self, owner):
         if not isinstance(owner, str) or not owner:
             raise DomainError('qr_owner', '扫码需要有效的登录会话', 403)

@@ -9,6 +9,7 @@ from aiohttp import web
 
 from .accounts import routes as accounts
 from .auth import COOKIE
+from .build import COMMIT
 from .gateway import GatewayRejected
 from .http_support import RUNTIME, SESSION, body, exact
 from .models import DomainError, VERSION
@@ -46,7 +47,16 @@ async def boundaries(request, handler):
                 request[SESSION] = session
                 if request.method not in ('GET', 'HEAD', 'OPTIONS'):
                     rt.auth.csrf(request, session)
-            response = await handler(request)
+            if path == '/api/health':
+                response = await handler(request)
+            else:
+                if rt.draining:
+                    raise DomainError('draining', '工作台正在升级，请稍后重试', 503)
+                rt.inflight += 1
+                try:
+                    response = await handler(request)
+                finally:
+                    rt.inflight -= 1
             response.headers['Cache-Control'] = 'no-store'
         else:
             response = await handler(request)
@@ -117,7 +127,7 @@ async def logout(request):
 
 async def health(request):
     rt = request.app[RUNTIME]
-    return web.json_response(dict(status='ok', version=VERSION, mode=rt.settings.mode))
+    return web.json_response(dict(status='ok', version=VERSION, commit=COMMIT, mode=rt.settings.mode, **rt.health()))
 
 
 async def overview(request):

@@ -37,6 +37,19 @@ class Runtime:
         self._control_bot_task = None
         self.connections = None
         self._close_task = None
+        self.inflight = 0
+
+    @property
+    def draining(self):
+        return bool(self.settings.drain_file and self.settings.drain_file.exists())
+
+    def health(self):
+        accounts = self.store.list_accounts()
+        connected = all(a['status'] == 'online' and self.gateway.is_connected(a['id'])
+                        for a in accounts if a['enabled'])
+        bot = not self.settings.control_bot_token or bool(self.control_bot and self.control_bot.online)
+        return dict(ready=connected and bot, draining=self.draining,
+                    idle=not self.inflight and self.engine.idle and not self.qr.busy)
 
     async def start(self):
         if self.store is not None:
@@ -62,6 +75,7 @@ class Runtime:
                     self.gateway = TelethonGateway(settings.api_id, settings.api_hash, settings.data_dir / 'sessions')
             self.connections = AccountConnections(self.store, self.gateway, settings.data_dir / 'sessions')
             self.engine = Engine(self.store, self.gateway, timezone=settings.timezone, ai=self.ai)
+            self.engine.draining = lambda: self.draining
             if hasattr(self.gateway, 'event_handler'):
                 self.gateway.event_handler = self.engine.handle_event
             self.qr = QrManager(self.store, self.gateway, settings.data_dir / 'sessions', mode=settings.mode)

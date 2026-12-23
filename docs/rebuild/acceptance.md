@@ -9,14 +9,7 @@
 | 编号 | 已阅读资料／关键旧模块 | 提炼内容 |
 | --- | --- | --- |
 | S-NEW | [当前设计](design.md)、[当前 API](api.md)、[实现接口](interfaces.md)、[实施计划](plan.md) | 本轮单管理员、SQLite、sign／monitor／reply、fake／live 边界和响应式任务中心；阶段范围以用户最新指示及这些已选择的设计为准。 |
-| S-USE | [使用说明](../../使用说明.md)、[资料说明](../../reference/README.md) | 多账号、签到、领取、Bot 向导、通知、记录、回填、答题、清理和备份的实际产品意图。 |
-| S-EXEC | [execution_report](../../reference/audit-2026-12-16/results/execution_report.md)；旧 `app.py` 的账号启动／停止、事件装配、签到执行和调度 | 内部等待后停用失效、启动旧快照覆盖停用、并发重连遗留连接；逐动作撤销和唯一运行所有者必须重验。 |
-| S-STATE | [state_report](../../reference/audit-2026-12-16/results/state_report.md)；旧 `storage.py`、`sign_history.py`、`packet_actions.py`、`participation_history.py` | 损坏防重行被裁掉、独立写者双放行／丢记录／覆盖人工结果、生效规则变化未使旧领取流程失效。 |
-| S-WEB | [frontend-evaluation](../../reference/audit-2026-12-16/results/frontend-evaluation.md)；旧 `web_admin.html` 的模板、编辑、群选择和扫码控制 | 读取失败覆盖集合、增量加词后草稿版本失效、账号与群错配、旧 QR 响应污染新会话。 |
-| S-REPLY | [reply-audit](../../reference/audit-2026-12-16/results/reply-audit.md)；旧 `personal_reply.py`、`reply_policy.py` | 状态损坏／写失败仍发送、撤回义务丢失、重复事件重发、处理中编辑丢失、跨日额度回滚与身份冲突。 |
-| S-EXTRA | [access_scope](../../reference/audit-2026-12-16/results/access_scope.json)、[qr_and_validation](../../reference/audit-2026-12-16/results/qr_and_validation.json)、[ai_selection](../../reference/audit-2026-12-16/results/ai_selection.json) | 越权读取／修改、QR 会话缺少归属与过期校验、签到输入漏校验、AI 多选歧义被错误点击。 |
-| S-POLICY | 旧 `task_policy.py`、`workflow_policy.py`、`monitor_policy.py`、`task_editor.py`、`bot_task_creator.py`、`grab_engine.py`、`grab_workflow.py` | 目标解析、任务草稿、匹配与动作分离、领取延迟、单次／持续、前后置发言及答题的能力边界。 |
-| S-RESULT | 旧 `sign_receipt.py`、`sign_links.py`、`draw_evidence.py`、`execution_log.py`、`quiz_solver.py`；诊断转发模块入口 | 可靠回执归属、保守结果分类、参与和中奖分离、日志脱敏、AI 严格输出、分析转发与领取互不替代。 |
+其他编号沿用早期需求和风险分析，覆盖执行、状态、网页、回复、权限、任务策略和结果判定。旧实现和审计材料不参与构建。
 
 审计记录的是离线合成条件下的旧行为，不证明线上发生过重复领取、数据丢失或越权后果。四份报告的覆盖范围不同，不能把脚本退出 0、既有测试数量或旧 CI 成功当作上述缺口已解决的证据。历史检查中“接口已返回但缺少关联回执”的任务仍是待核对，不能据此要求新系统自动判成功、判失败或补发。
 

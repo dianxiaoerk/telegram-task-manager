@@ -33,6 +33,12 @@ class Engine:
         self._stopping = False
         self.retraction_timeout = retraction_timeout
         self.timezone = ZoneInfo(timezone)
+        self.draining = lambda: False
+        self._retracting = False
+
+    @property
+    def idle(self):
+        return not self._queue.entries and not self._retracting
 
     async def start(self, *, paused=False):
         if self._accepting or self._stopping:
@@ -54,7 +60,7 @@ class Engine:
         self._queue.paused = True
 
     async def enqueue(self, task_id, revision, key, trigger, event=None):
-        if not self._accepting:
+        if not self._accepting or self.draining():
             raise DomainError('stopping', '执行器正在停止，请稍后重试', 409)
         task = self.store.get_task(task_id)
         account_id = task['account_id']
@@ -188,7 +194,7 @@ class Engine:
                 await self.cancel(pending.id)
 
     async def handle_event(self, account_id, event):
-        if not self._accepting:
+        if not self._accepting or self.draining():
             return []
         for pending, updated_event in refresh_pending(self._queue.entries.values(), account_id, event):
             pending.event = updated_event
@@ -211,7 +217,7 @@ class Engine:
         return list(runs.values())
 
     async def tick(self, now=None):
-        if not self._accepting:
+        if not self._accepting or self.draining():
             return
         now = now or datetime.now(timezone.utc)
         for task in self.store.list_tasks():
@@ -223,7 +229,13 @@ class Engine:
                     continue
 
     async def retract_due(self):
-        await retract_due(self.store, self.gateway, self.retraction_timeout, lambda: self._accepting)
+        if self.draining():
+            return
+        self._retracting = True
+        try:
+            await retract_due(self.store, self.gateway, self.retraction_timeout, lambda: self._accepting)
+        finally:
+            self._retracting = False
 
     async def close(self):
         self.stop_accepting()

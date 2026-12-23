@@ -150,7 +150,7 @@ def _safe_relative(path: str) -> Path:
     relative = Path(path)
     if not relative.parts or relative.as_posix() != path or '..' in relative.parts:
         raise BackupError('备份文件路径不能越出快照目录')
-    if path != DATABASE_NAME and (len(relative.parts) < 2 or relative.parts[0] != 'sessions'):
+    if path not in (DATABASE_NAME, 'control-bot.session') and (len(relative.parts) < 2 or relative.parts[0] != 'sessions'):
         raise BackupError('备份包含不支持的文件路径')
     return relative
 
@@ -416,6 +416,21 @@ def _finish_snapshot(temporary: Path, content: bytes) -> dict:
     return verified.manifest
 
 
+def _copy_bot(source, destination, relative):
+    path = source / relative
+    for suffix in ('', '-wal', '-shm', '-journal'):
+        item = Path(str(path) + suffix)
+        if item.is_symlink() or (item.exists() and not item.is_file()):
+            raise BackupError('管理 Bot 会话路径不安全')
+    (destination / relative).touch(mode=0o600, exist_ok=False)
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as original, \
+            closing(sqlite3.connect(destination / relative)) as copy:
+        original.backup(copy)
+        if copy.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or not copy.execute(
+                'SELECT 1 FROM sessions WHERE length(auth_key)>0').fetchone():
+            raise BackupError('管理 Bot 会话无效')
+
+
 def create_snapshot(source_dir: str | Path, snapshot_dir: str | Path) -> dict:
     """Copy a stopped workspace under its exclusive runtime lock."""
     source = _resolved_directory(source_dir, '源数据目录')
@@ -423,6 +438,11 @@ def create_snapshot(source_dir: str | Path, snapshot_dir: str | Path) -> dict:
     with _instance_lock(source) as lock_fd, _staging(destination) as temporary:
         schema_version = _backup_database(source, temporary)
         files = [Path(DATABASE_NAME)] + _copy_session_files(source / 'sessions', temporary)
+        bot = Path('control-bot.session')
+        if (source / bot).is_symlink() or (source / bot).exists():
+            # Consolidate a stopped Bot session, including committed WAL pages.
+            _copy_bot(source, temporary, bot)
+            files.append(bot)
         manifest = {
             'format_version': FORMAT_VERSION,
             'created_at': _utcnow(),

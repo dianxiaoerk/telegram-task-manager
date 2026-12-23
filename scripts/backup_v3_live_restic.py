@@ -15,7 +15,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 from task_manager.accounts.sessions import resolve_session
-from task_manager.backup import create_snapshot
+from task_manager.backup import _instance_lock, create_snapshot
 
 
 HOST = 'oci-phoenix-arm'
@@ -38,16 +38,20 @@ def _restic(arguments, runner):
     return _run(['/usr/bin/restic', '-o', 's3.region=auto', *arguments], runner)
 
 
-def _stage(data_dir, scratch, snapshot, runner):
+def _stage(data_dir, scratch, snapshot, runner, offline=False):
     # Freeze only for the filesystem copy. SQLite recovery and all network
     # operations run after the live process resumes.
     workspace = scratch / 'workspace'
-    _run(['/usr/bin/systemctl', 'is-active', '--quiet', SERVICE], runner)
-    try:
-        _run(['/usr/bin/systemctl', 'freeze', SERVICE], runner)
-        shutil.copytree(data_dir, workspace, symlinks=True)
-    finally:
-        _run(['/usr/bin/systemctl', 'thaw', SERVICE], runner)
+    if offline:
+        with _instance_lock(data_dir):
+            shutil.copytree(data_dir, workspace, symlinks=True)
+    else:
+        _run(['/usr/bin/systemctl', 'is-active', '--quiet', SERVICE], runner)
+        try:
+            _run(['/usr/bin/systemctl', 'freeze', SERVICE], runner)
+            shutil.copytree(data_dir, workspace, symlinks=True)
+        finally:
+            _run(['/usr/bin/systemctl', 'thaw', SERVICE], runner)
     if any(path.is_symlink() for path in workspace.rglob('*')):
         raise ValueError('Unexpected symlink in live workspace')
 
@@ -73,7 +77,7 @@ def _stage(data_dir, scratch, snapshot, runner):
     create_snapshot(workspace, snapshot)
 
 
-def backup(*, runner=subprocess.run, data_dir=DATA_DIR, state_dir=STATE_DIR):
+def backup(*, runner=subprocess.run, data_dir=DATA_DIR, state_dir=STATE_DIR, offline=False, tag=None):
     repository = os.environ.get('RESTIC_REPOSITORY', '')
     endpoint = urlsplit(repository.removeprefix('s3:'))
     if (not repository.startswith('s3:') or endpoint.scheme != 'https'
@@ -100,8 +104,9 @@ def backup(*, runner=subprocess.run, data_dir=DATA_DIR, state_dir=STATE_DIR):
         scope = ['--host', HOST, '--tag', TAG]
         try:
             with tempfile.TemporaryDirectory() as scratch:
-                _stage(data_dir, Path(scratch), snapshot, runner)
-            result = _restic(['backup', '--json', *scope, str(snapshot)], runner)
+                _stage(data_dir, Path(scratch), snapshot, runner, offline)
+            version = ['--tag', tag] if tag else []
+            result = _restic(['backup', '--json', *scope, *version, str(snapshot)], runner)
         finally:
             if snapshot.exists():
                 shutil.rmtree(snapshot)
@@ -112,13 +117,20 @@ def backup(*, runner=subprocess.run, data_dir=DATA_DIR, state_dir=STATE_DIR):
         if summary is None or not summary.get('snapshot_id'):
             raise RuntimeError('restic did not return a backup snapshot ID')
 
+        # Check the stored snapshot by ID before applying retention.
+        listed = _restic(['snapshots', '--json', *scope, summary['snapshot_id']], runner)
+        entries = json.loads(listed.stdout)
+        if not any(item['id'].startswith(summary['snapshot_id']) and str(snapshot) in item['paths']
+                   and (not tag or tag in item['tags']) for item in entries):
+            raise RuntimeError('restic snapshot readback failed')
+
         # The existing repository job takes care of repository-wide pruning.
         _restic(['forget', *scope, '--path', str(snapshot), '--keep-daily', '7',
                  '--keep-weekly', '4', '--keep-monthly', '6'], runner)
         return {'snapshot_id': summary['snapshot_id'], 'host': HOST, 'tag': TAG}
 
 
-def main():
+def main(*, offline=False, tag=None):
     os.umask(0o077)
 
     def terminate(signum, frame):
@@ -127,7 +139,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     signal.signal(signal.SIGINT, terminate)
     try:
-        print(json.dumps(backup(), sort_keys=True))
+        print(json.dumps(backup(offline=offline, tag=tag), sort_keys=True))
     except Exception as error:
         print(f'V3 live backup failed: {error}', file=sys.stderr)
         return 1
@@ -135,4 +147,8 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    # Direct maintenance calls also serialize with both applications.
+    # The installed snapshot unit is called with the outer lock already held.
+    with open(os.getenv('TGM_DEPLOY_LOCK', '/run/lock/oci-app-deploy.lock'), 'r+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        raise SystemExit(main())

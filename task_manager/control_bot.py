@@ -35,6 +35,18 @@ class Confirmation:
     packet: PacketPreview | None = None
 
 
+def tracked(handler):
+    async def run(self, event):
+        if self.runtime.draining:
+            return
+        self.runtime.inflight += 1
+        try:
+            return await handler(self, event)
+        finally:
+            self.runtime.inflight -= 1
+    return run
+
+
 class ControlBot:
     def __init__(self, runtime):
         self.runtime = runtime
@@ -241,6 +253,7 @@ class ControlBot:
                                    parse_mode=None, link_preview=False)
         self.confirmations[token] = Confirmation(task['id'], task['revision'], 'packet', sent.id, expires, preview)
 
+    @tracked
     async def on_message(self, event):
         if not self.authorized(event):
             return
@@ -268,6 +281,7 @@ class ControlBot:
         except Exception as error:
             log.warning('V3 management bot reply failed: %s', type(error).__name__)
 
+    @tracked
     async def on_callback(self, event):
         if not self.authorized(event):
             return
