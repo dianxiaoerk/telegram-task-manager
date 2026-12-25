@@ -177,7 +177,13 @@ export function computeSignTimeline(form: TaskForm): SignTimeline {
 
 export function datePillText(form: TaskForm, zoneLabel: string): string {
   if (!form.scheduled) return '手动触发 · 在详情中确认发送'
-  const times = waveTimesFromSteps(form.time || '09:00', form.steps)
+  const base = parseHHMM(form.time) !== null ? form.time : '09:00'
+  const times = [
+    base,
+    ...form.steps
+      .map((step) => step.at)
+      .filter((at): at is string => at !== undefined && parseHHMM(at) !== null),
+  ]
   if (times.length === 1) return `定时触发 · 每天 ${times[0]} (${zoneLabel})`
   if (times.length <= 3) return `定时触发 · ${times.join(' / ')} (${zoneLabel})`
   return `定时触发 · 每天 ${times.length} 个时段 (${zoneLabel})`

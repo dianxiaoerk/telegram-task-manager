@@ -976,6 +976,7 @@
 }
 
 .tg-at-pill {
+  line-height: 1.5;
   border-color: color-mix(in srgb, var(--blue) 30%, var(--line));
   color: var(--blue-text);
   background: color-mix(in srgb, var(--blue-light) 70%, var(--surface));

@@ -34,7 +34,7 @@
 
 .sign-overview {
   justify-content: space-between;
-  row-gap: 0;
+  row-gap: 4px;
   margin-bottom: 8px;
   font-size: var(--text-sm);
   color: var(--muted);
@@ -127,7 +127,10 @@
 }
 
 .sign-delay + .sign-content:not(:has(.sign-message-actions)) {
-  margin-top: 12px;
+  margin-top: 10px;
+}
+.sign-content + .sign-delay {
+  margin-top: 10px;
 }
 
 .sign-sequence .example-choices {
@@ -215,11 +218,15 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.sign-trigger-modes label {
+.sign-sequence .sign-trigger-modes label {
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 38px;
+  white-space: nowrap;
 }
 
 .sign-trigger-modes label:has(:disabled) {
@@ -270,4 +277,49 @@
   background: var(--amber-light);
   color: var(--amber);
   font-size: var(--text-xs);
+}
+
+.sign-message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.sign-message {
+  padding: 12px 14px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.sign-message + .sign-message {
+  position: relative;
+}
+
+.sign-message .sign-timing-box {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.sign-message .sign-delay {
+  margin: 8px 0 0;
+}
+
+.sign-at-fields {
+  align-items: start;
+}
+
+.sign-at-fields .field-hint,
+.sign-at-fields .field-error {
+  grid-column: auto;
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .sign-message {
+    padding: 10px 10px 8px;
+  }
 }
