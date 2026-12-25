@@ -19,6 +19,19 @@ from .transport.submission import is_message_id
 
 log = logging.getLogger(__name__)
 PAGE_SIZE = 6
+TASKS_KEY = '📋 任务列表'
+RUNS_KEY = '🕓 最近运行'
+CONSOLE_KEY = '🌐 网页控制台'
+SETTINGS_KEY = '⚙️ 设置'
+ADD_KEY = '➕ 添加任务'  # Historical keyboard button; adding tasks stays on the web console.
+MENU_COMMANDS = {'/start', '/settings', '设置', '⚙️', SETTINGS_KEY}
+BOT_COMMANDS = (
+    ('start', '打开管理主菜单'),
+    ('tasks', '查看任务列表'),
+    ('runs', '查看最近运行记录'),
+    ('settings', '打开设置菜单'),
+)
+CONSOLE_PATH = '/tasks'
 STATUSES = {
     'queued': '排队中', 'running': '执行中', 'submitted': '已提交',
     'succeeded': '已成功', 'failed': '已失败', 'cancelled': '已取消', 'unknown': '结果未知',
@@ -80,6 +93,7 @@ class ControlBot:
                 client.add_event_handler(self.on_message, events.NewMessage(incoming=True))
                 client.add_event_handler(self.on_callback, events.CallbackQuery())
                 self.online = True
+                await self.register_commands(client)
                 delay = 2
                 log.info('V3 management bot connected as @%s', identity.username or '')
                 await client.run_until_disconnected()
@@ -96,11 +110,54 @@ class ControlBot:
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
 
+    async def register_commands(self, client):
+        from telethon.tl.functions.bots import SetBotCommandsRequest
+        from telethon.tl.types import BotCommand, BotCommandScopeDefault
+
+        commands = [BotCommand(command=name, description=desc) for name, desc in BOT_COMMANDS]
+        try:
+            async with asyncio.timeout(10):
+                await client(SetBotCommandsRequest(
+                    scope=BotCommandScopeDefault(), lang_code='', commands=commands,
+                ))
+            return True
+        except Exception as error:
+            log.warning('V3 bot command menu registration failed (%s)', type(error).__name__)
+            return False
+
     @staticmethod
     def menu():
         from telethon import Button
 
         return [[Button.inline('任务列表', b'v3:tasks:0'), Button.inline('最近运行', b'v3:runs')]]
+
+    @staticmethod
+    def menu_keyboard():
+        # Reply keyboards must be sent on messages without inline buttons.
+        from telethon import Button
+
+        return [
+            [Button.text(TASKS_KEY, resize=True), Button.text(RUNS_KEY, resize=True)],
+            [Button.text(CONSOLE_KEY, resize=True), Button.text(SETTINGS_KEY, resize=True)],
+        ]
+
+    def console_url(self):
+        origin = (self.settings.public_origin or '').strip().rstrip('/')
+        if origin.startswith(('https://', 'http://')):
+            return origin + CONSOLE_PATH
+        return None
+
+    def console_reply(self):
+        url = self.console_url()
+        if url:
+            return f'网页控制台\n{url}', self.menu_keyboard()
+        return '网页控制台暂未配置公网访问地址，请稍后再试或联系管理员。', self.menu_keyboard()
+
+    def add_task_reply(self):
+        url = self.console_url()
+        if url:
+            return f'添加签到、红包或抽奖任务请前往网页控制台：\n{url}', self.menu_keyboard()
+        return '添加签到、红包或抽奖任务请前往网页控制台。当前暂未配置公网访问地址，请联系管理员。', self.menu_keyboard()
 
     @staticmethod
     def title(task):
@@ -256,6 +313,7 @@ class ControlBot:
     @tracked
     async def on_message(self, event):
         if not self.authorized(event):
+            log.info('V3 bot ignored unauthorized message (private=%s)', bool(event.is_private))
             return
         command = (event.raw_text or '').strip()
         forward = getattr(event, 'fwd_from', None)
@@ -268,15 +326,28 @@ class ControlBot:
                 log.warning('V3 packet preview failed: %s', type(error).__name__)
                 await event.respond('暂时无法核对原消息，请稍后重试。', parse_mode=None, link_preview=False)
             return
-        if command in {'/start', '/settings', '设置', '⚙️'}:
-            text, buttons = 'Telegram Task Manager V3\n\n领取红包或参与抽奖时，可发送原消息链接或转发原消息。', self.menu()
-        elif command == '/tasks':
-            text, buttons = self.task_list(0)
-        elif command == '/runs':
-            text, buttons = self.recent_runs()
-        else:
-            return
         try:
+            if command in MENU_COMMANDS:
+                await event.respond(
+                    '底部小键盘已更新为 V3 菜单，点击下方按钮即可使用。',
+                    buttons=self.menu_keyboard(), parse_mode=None, link_preview=False,
+                )
+                text, buttons = (
+                    'Telegram Task Manager V3\n\n领取红包或参与抽奖时，可发送原消息链接或转发原消息。',
+                    self.menu(),
+                )
+            elif command in {TASKS_KEY, '/tasks'}:
+                text, buttons = self.task_list(0)
+            elif command in {RUNS_KEY, '/runs'}:
+                text, buttons = self.recent_runs()
+            elif command == CONSOLE_KEY:
+                text, buttons = self.console_reply()
+            elif command == ADD_KEY:
+                text, buttons = self.add_task_reply()
+            else:
+                log.info('V3 bot unknown text from admin (length=%d)', len(command))
+                text = '未识别的内容。请点击下方小键盘或发送 /start 打开菜单；领取红包或抽奖可发送 t.me 原消息链接。'
+                buttons = self.menu_keyboard()
             await event.respond(text, buttons=buttons, parse_mode=None, link_preview=False)
         except Exception as error:
             log.warning('V3 management bot reply failed: %s', type(error).__name__)
@@ -284,6 +355,7 @@ class ControlBot:
     @tracked
     async def on_callback(self, event):
         if not self.authorized(event):
+            log.info('V3 bot ignored unauthorized callback (private=%s)', bool(event.is_private))
             return
         data = event.data.decode('ascii', errors='replace')
         try:
@@ -300,11 +372,24 @@ class ControlBot:
             elif match := re.fullmatch(r'v3:packet-run:([0-9a-f]{32})', data):
                 text, buttons = self.packet_result(self.runtime.store.get_run(match[1]))
             else:
-                await event.answer('请发送「设置」，打开新版菜单。', alert=True)
+                log.info('V3 bot legacy/unknown callback (v3=%s, length=%d)', data.startswith('v3:'), len(data))
+                await self._answer_callback(event, '该按钮属于旧版菜单，请使用下方新版小键盘或发送 /start。', alert=True)
+                await event.respond(
+                    '旧版内联按钮已停用。请点击下方新版小键盘，或发送 /start 打开管理主菜单。',
+                    buttons=self.menu_keyboard(), parse_mode=None, link_preview=False,
+                )
                 return
+            await self._answer_callback(event)
             await event.edit(text, buttons=buttons, parse_mode=None, link_preview=False)
         except (DomainError, GatewayRejected) as error:
-            await event.answer(error.message, alert=True)
+            await self._answer_callback(event, error.message, alert=True)
         except Exception as error:
             if type(error).__name__ != 'MessageNotModifiedError':
                 log.warning('V3 management bot callback failed: %s', type(error).__name__)
+
+    @staticmethod
+    async def _answer_callback(event, *args, **kwargs):
+        try:
+            await event.answer(*args, **kwargs)
+        except Exception as error:
+            log.warning('V3 callback answer failed: %s', type(error).__name__)
