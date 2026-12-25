@@ -85,6 +85,11 @@ export function RunDetails({
             <div className="run-detail-status">
               <RunBadge status={run.status} />
               <Badge>{triggerLabel[run.trigger]}</Badge>
+              {run.wave && (
+                <Badge tone="blue">
+                  时段 {run.wave.time}（{run.wave.index + 1}/{run.wave.total}）
+                </Badge>
+              )}
               {totalDuration && <Badge>耗时 {totalDuration}</Badge>}
               <span>任务版本 {run.task_revision}</span>
             </div>

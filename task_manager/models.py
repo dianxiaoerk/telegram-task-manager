@@ -179,6 +179,78 @@ def packet_rule(value, field='packet'):
     return clean
 
 
+def _validate_sign_timing(clean_steps, *, schedule):
+    """Validate optional wave timing (at / jitter_seconds) on sign steps."""
+    previous_time = schedule['time'] if schedule else None
+    wave_jitter = 0
+    wave_wait = 0
+    has_send = False
+    for index, step in enumerate(clean_steps):
+        field = f'steps.{index}'
+        at = step.get('at')
+        if at is not None:
+            wave_wait, wave_jitter = _validate_wave_start(
+                clean_steps, index, at, schedule, previous_time, wave_jitter + wave_wait, has_send)
+            wave_jitter = step.get('jitter_seconds', 0)
+            previous_time = at
+            has_send = False
+        wave_wait += _step_wait_upper(step)
+        if step['type'] == 'send':
+            has_send = True
+        elif step['type'] == 'click' and not has_send:
+            _invalid(field, '按钮签到需要先发送本次指令，再查找明确关联的 Bot 回复')
+    if wave_jitter + wave_wait > 7200:
+        _invalid('steps', '单个时段内累计等待最多 7200 秒，随机等待按上限计算')
+
+
+def _validate_wave_start(clean_steps, index, at, schedule, previous_time, prev_budget, has_send):
+    field = f'steps.{index}.at'
+    if not schedule:
+        _invalid(field, '开启每日计划后才能指定发送时间')
+    if not has_send:
+        _invalid(field, '第 1 条消息沿用任务主触发时间，不能单独指定发送时间')
+    if index > 0 and clean_steps[index - 1]['type'] == 'wait':
+        _invalid(f'steps.{index - 1}', '指定发送时间的消息前不能添加等待步骤')
+    if not _TIME_PATTERN.fullmatch(at):
+        _invalid(field, '指定发送时间格式必须为 HH:MM')
+    if at == previous_time:
+        _invalid(field, f'不能与上一时段（{previous_time}）相同；若需同时段连续发送，请切换为按间隔等待')
+    if at < previous_time:
+        _invalid(field, f'指定时间必须晚于上一时段（{previous_time}），请调整顺序或主触发时间')
+    if prev_budget > 7200:
+        _invalid('steps', '单个时段内累计等待最多 7200 秒，随机等待按上限计算')
+    return 0, 0
+
+
+def _step_wait_upper(step):
+    if step['type'] == 'wait':
+        return step.get('max_seconds', step['seconds'])
+    if 'delay_seconds' in step or 'delay_max_seconds' in step:
+        return step.get('delay_max_seconds', step.get('delay_seconds', 0))
+    return 0
+
+
+def _send_timing(step: dict, field: str, kind: str) -> dict:
+    allowed = {'type', 'text'} if 'text' in step else {'type', 'choices'}
+    if kind == 'sign':
+        allowed |= {'at', 'jitter_seconds'}
+    _object(step, field, allowed)
+    timing = {}
+    if 'at' in step:
+        if not isinstance(step['at'], str):
+            _invalid(f'{field}.at', '必须是字符串')
+        timing['at'] = step['at']
+    if 'jitter_seconds' in step:
+        value = _number(step['jitter_seconds'], f'{field}.jitter_seconds')
+        if value > 3600:
+            _invalid(f'{field}.jitter_seconds', '随机延迟上限应在 0 至 3600 秒之间')
+        if 'at' not in step:
+            _invalid(f'{field}.jitter_seconds', '随机延迟上限仅可与指定发送时间配合使用')
+        if value != 0:
+            timing['jitter_seconds'] = value
+    return timing
+
+
 def validate_task(data: dict) -> dict:
     """Return a fresh, complete TaskDraft; never coerce booleans to numbers."""
     data = _object(data, '', TASK_FIELDS)
@@ -242,19 +314,23 @@ def validate_task(data: dict) -> dict:
         elif step_type == 'send' and 'choices' in step:
             if kind != 'sign':
                 _invalid(field, '随机发言仅用于签到任务')
-            _object(step, field, {'type', 'choices'})
+            timing = _send_timing(step, field, kind)
             choices = _strings(step['choices'], f'{field}.choices', maximum=20, item_maximum=4096)
             if len(choices) < 2 or any(choice != choice.strip() or '\n' in choice or '\r' in choice
                                        for choice in choices):
                 _invalid(f'{field}.choices', '请填写 2 至 20 条随机备选消息，每条一行并去掉首尾空白')
-            clean_steps.append({'type': 'send', 'choices': choices})
+            clean_steps.append({'type': 'send', 'choices': choices, **timing})
         else:
-            allowed = {'type', 'text'}
-            if kind == 'monitor' and step_type == 'click':
-                allowed.update({'packet', 'activity', 'delay_seconds', 'delay_max_seconds'})
-            _object(step, field, allowed)
+            if step_type == 'send':
+                timing = _send_timing(step, field, kind)
+            else:
+                timing = None
+                allowed = {'type', 'text'}
+                if kind == 'monitor':
+                    allowed.update({'packet', 'activity', 'delay_seconds', 'delay_max_seconds'})
+                _object(step, field, allowed)
             maximum = 4096 if step_type == 'send' else 120
-            action = {'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum)}
+            action = {'type': step_type, 'text': _string(step.get('text'), f'{field}.text', maximum=maximum), **(timing or {})}
             if 'activity' in step:
                 activity = _string(step['activity'], f'{field}.activity')
                 if activity not in ACTIVITIES:
@@ -279,17 +355,12 @@ def validate_task(data: dict) -> dict:
                     _invalid('steps', '红包流程只允许在入口按钮前添加等待步骤')
                 action['packet'] = packet_rule(step['packet'], f'{field}.packet')
             clean_steps.append(action)
-    if total_wait > 7200:
+    if total_wait > 7200 and not (kind == 'sign' and schedule):
         _invalid('steps', '累计等待最多为 7200 秒')
     if kind != 'reply' and not any(step['type'] in {'send', 'click'} for step in clean_steps):
         _invalid('steps', '签到或监听任务必须至少包含一个发送或点击动作')
     if kind == 'sign':
-        has_send = False
-        for index, step in enumerate(clean_steps):
-            if step['type'] == 'send':
-                has_send = True
-            elif step['type'] == 'click' and not has_send:
-                _invalid(f'steps.{index}', '按钮签到需要先发送本次指令，再查找明确关联的 Bot 回复')
+        _validate_sign_timing(clean_steps, schedule=schedule)
 
     match = _match(data.get('match', {}))
     if match.get('button_mode') == 'contains' or any('packet' in s for s in clean_steps):

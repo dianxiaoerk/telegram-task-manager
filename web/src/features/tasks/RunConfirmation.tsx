@@ -22,6 +22,7 @@ export function RunConfirmation({
   const [preview, setPreview] = useState<RunPreview>()
   const [clock, setClock] = useState(Date.now())
   const [uncertain, setUncertain] = useState(false)
+  const [waveIndex, setWaveIndex] = useState<number>(0)
   const load = useMutation()
   const execute = useMutation()
   const getPreview = () => {
@@ -36,7 +37,10 @@ export function RunConfirmation({
           signal,
         }),
       {
-        onSuccess: setPreview,
+        onSuccess: (data) => {
+          setPreview(data)
+          setWaveIndex(data.default_wave_index ?? 0)
+        },
         onError: (error) => {
           if (error.status === 409 || error.status === 404) onRefresh()
         },
@@ -68,7 +72,11 @@ export function RunConfirmation({
       (signal) =>
         request<{ run: Run }>(`/tasks/${endpointId(preview.task.id)}/run`, {
           method: 'POST',
-          body: { revision: preview.task.revision, token: preview.token },
+          body: {
+            revision: preview.task.revision,
+            token: preview.token,
+            ...(preview.waves ? { wave_index: waveIndex } : {}),
+          },
           signal,
         }),
       {
@@ -107,11 +115,38 @@ export function RunConfirmation({
                 </ul>
               </Notice>
             )}
+            {preview.waves && preview.waves.length > 1 && (
+              <fieldset className="wave-select" aria-label="选择执行时段">
+                <legend>选择本次手动执行的时段</legend>
+                {preview.waves.map((wave) => (
+                  <label key={wave.index} className="wave-option">
+                    <input
+                      type="radio"
+                      name="manual-wave"
+                      checked={waveIndex === wave.index}
+                      onChange={() => setWaveIndex(wave.index)}
+                    />
+                    <span className="wave-option-body">
+                      <strong>
+                        {wave.time}
+                        {wave.jitter_seconds > 0 ? `（定时随机 0–${wave.jitter_seconds} 秒）` : ''}
+                      </strong>
+                      <small>{wave.summary}</small>
+                    </span>
+                    <span className={`wave-state ${wave.reserved_today ? 'is-used' : ''}`}>
+                      {wave.reserved_today ? '今日已预留' : '今日未预留'}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <Notice>
               “已提交”表示接口已返回，业务结果仍需服务确认。
-              {preview.task.schedule
-                ? '每日计划的手动与定时执行共用当日一次预留。'
-                : '没有每日计划，每次新确认都可以发起一次执行。'}
+              {preview.waves
+                ? '多时段任务按所选时段单独执行；所选时段当日与定时共用一次预留，其余时段不受影响。'
+                : preview.task.schedule
+                  ? '每日计划的手动与定时执行共用当日一次预留。'
+                  : '没有每日计划，每次新确认都可以发起一次执行。'}
             </Notice>
             <p className="field-hint">
               确认有效期至 {dateTime(preview.expires_at)}。

@@ -135,7 +135,7 @@ export function GuidedRules({ preset, ...fields }: EditorFields & { preset: Pres
       <SignSequence {...fields} />
       <ScheduleFields {...fields} />
       <p className="rules-explainer">
-        首次测试可以关闭每日计划，启用后在任务详情里选择「执行一次」。有每日计划时，手动与定时签到共用当天的一次机会。
+        首次测试可以关闭每日计划，启用后在任务详情里选择「执行一次」。有每日计划时，手动与定时签到按时段共用当天的预留（单时段即当天一次机会）。
       </p>
     </>
   )

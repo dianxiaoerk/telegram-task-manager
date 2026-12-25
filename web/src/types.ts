@@ -31,8 +31,8 @@ export interface PacketRule {
   join_text: string
 }
 export type Step =
-  | { type: 'send'; text: string }
-  | { type: 'send'; choices: string[] }
+  | { type: 'send'; text: string; at?: string; jitter_seconds?: number }
+  | { type: 'send'; choices: string[]; at?: string; jitter_seconds?: number }
   | { type: 'wait'; seconds: number; max_seconds?: number }
   | {
       type: 'click'
@@ -67,6 +67,11 @@ export interface Task extends TaskDraft {
   last_run?: Run | null
   next_run_at?: string | null
 }
+export interface RunWave {
+  index: number
+  total: number
+  time: string
+}
 export interface Run {
   id: string
   task_id: string
@@ -78,6 +83,7 @@ export interface Run {
   kind: TaskKind
   trigger: 'manual' | 'schedule' | 'event'
   activity?: ActivityKind
+  wave?: RunWave
   status: RunStatus
   reason: string
   created_at: string
@@ -121,11 +127,21 @@ export interface RunDetail {
   mini_app?: AppPrompt
   source_url?: string
 }
+export interface PreviewWave {
+  index: number
+  time: string
+  jitter_seconds: number
+  message_count: number
+  summary: string
+  reserved_today: boolean
+}
 export interface RunPreview {
   token: string
   expires_at: string
   task: Task
   warnings: string[]
+  waves?: PreviewWave[]
+  default_wave_index?: number
 }
 export interface MatchResult {
   matched: boolean

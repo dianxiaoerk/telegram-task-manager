@@ -1,15 +1,10 @@
 import { Clock3, MessageSquare, MousePointer2, UserRound } from 'lucide-react'
 import { stepLabel, timezoneLabel } from '../../lib/format'
+import { scheduleTimesLabel } from '../../lib/signTiming'
 import { clickDelayLabel } from '../../lib/clickDelay'
 import type { Account, TaskDraft } from '../../types'
 import { Badge, Icon } from '../../components/ui'
-import {
-  isPacketTask,
-  activityOf,
-  packetFlowName,
-  packetOf,
-  taskKindLabel,
-} from './presets'
+import { isPacketTask, activityOf, packetFlowName, packetOf, taskKindLabel } from './presets'
 export function TaskSummary({
   task,
   accounts,
@@ -57,7 +52,7 @@ export function TaskSummary({
           <dd>
             {task.kind === 'sign'
               ? task.schedule
-                ? `每日 ${task.schedule.time} · ${timezoneLabel(task.schedule.timezone)}`
+                ? `${task.steps.some((s) => s.type === 'send' && s.at !== undefined) ? scheduleTimesLabel(task.schedule, task.steps) : `每日 ${task.schedule.time}`} · ${timezoneLabel(task.schedule.timezone)}`
                 : '仅手动执行'
               : '收到匹配消息时'}
           </dd>

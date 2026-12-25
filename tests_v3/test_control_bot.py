@@ -183,6 +183,39 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.runtime.store.list_runs()), 1)
         self.assertEqual([call['text'] for call in self.gateway.calls], ['签到'])
 
+    async def test_multi_wave_details_and_manual_confirm_default_wave(self):
+        self.task = self.runtime.store.update_task(self.task['id'], self.task['revision'], {
+            'schedule': {'time': '10:20', 'timezone': 'Asia/Shanghai'},
+            'steps': [
+                {'type': 'send', 'text': '早'},
+                {'type': 'send', 'text': '中', 'at': '14:30'},
+                {'type': 'send', 'text': '晚', 'at': '20:00'},
+                {'type': 'send', 'text': '深夜', 'at': '23:30'},
+            ],
+        })
+        text, _ = self.bot.task_details(self.task)
+        self.assertIn('每天 10:20 等 4 个时段', text)
+        self.task = self.runtime.store.update_task(self.task['id'], self.task['revision'], {
+            'steps': self.task['steps'][:3],
+        })
+        text, _ = self.bot.task_details(self.task)
+        self.assertIn('每天 10:20、14:30、20:00', text)
+        callback_data = await self.prepare('run')
+        token = callback_data.decode().split(':')[-1]
+        record = self.bot.confirmations[token]
+        self.assertEqual(record.wave_index, 0)
+        # Confirm default wave 0 executes only wave 0.
+        event = self.event(callback_data)
+        await self.bot.on_callback(event)
+        async with asyncio.timeout(2):
+            while not self.runtime.store.list_runs() or self.runtime.store.list_runs()[0]['status'] in ('queued', 'running'):
+                await asyncio.sleep(.01)
+        self.assertEqual([c['text'] for c in self.gateway.calls], ['早'])
+        # Next prepare selects earliest unreserved wave (wave 1, 14:30).
+        event2 = self.event(f"v3:run:{self.task['id']}:{self.task['revision']}".encode())
+        await self.bot.on_callback(event2)
+        self.assertIn('时段 14:30（第 2/3 时段）', event2.edit.await_args.args[0])
+
     async def test_toggle_rechecks_revision_and_changes_no_other_tasks(self):
         token = await self.prepare('toggle')
         self.task = self.runtime.store.update_task(self.task['id'], 1, {'name': '修改后的签到'})

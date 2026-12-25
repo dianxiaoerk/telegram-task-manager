@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useWorkbench } from '../context'
 import { TaskPresets } from '../features/tasks/TaskPresets'
-import { dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
+import { dateTime, formatHHMMInZone, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
 import { navigate, useResource } from '../lib/hooks'
 import type { Overview } from '../types'
 import {
@@ -62,7 +62,8 @@ export function OverviewPage() {
         <div className="account-filter-banner">
           <span>
             <Icon icon={Filter} size={15} />
-            当前按账号筛选：<strong>{selectedAccount.name}</strong>（上方指标为工作空间总览，下方列表已按此账号聚焦）
+            当前按账号筛选：<strong>{selectedAccount.name}</strong>
+            （上方指标为工作空间总览，下方列表已按此账号聚焦）
           </span>
           <Button variant="ghost" className="button-sm" onClick={() => setSelectedAccountId('')}>
             查看全部账号
@@ -88,7 +89,9 @@ export function OverviewPage() {
                   <Icon icon={Layers3} size={16} />
                 </span>
               </div>
-              <strong className="kpi-value">{data.stats.total_tasks.toLocaleString('zh-CN')}</strong>
+              <strong className="kpi-value">
+                {data.stats.total_tasks.toLocaleString('zh-CN')}
+              </strong>
               <span className="kpi-detail">{data.stats.enabled_tasks} 项已启用</span>
             </button>
             <button type="button" className="kpi-card" onClick={() => navigate('accounts')}>
@@ -253,7 +256,13 @@ export function OverviewPage() {
                         onClick={() => navigate('tasks', { task: task.id })}
                       >
                         <span className="upcoming-time">
-                          <strong>{task.schedule?.time || timeOnly(task.next_run_at)}</strong>
+                          <strong>
+                            {task.schedule
+                              ? task.next_run_at
+                                ? formatHHMMInZone(task.next_run_at, task.schedule.timezone)
+                                : task.schedule.time
+                              : timeOnly(task.next_run_at)}
+                          </strong>
                           <span>
                             {task.schedule ? timezoneLabel(task.schedule.timezone) : '本地时间'}
                           </span>
@@ -276,7 +285,9 @@ export function OverviewPage() {
                 )}
                 <div className="panel-bottom-note">
                   <Icon icon={Clock3} size={14} />
-                  <span>每日计划的手动与定时执行共享当日一次预留。</span>
+                  <span>
+                    单时段每日计划的手动与定时执行共享当日一次预留；多时段任务各时段独立预留。
+                  </span>
                 </div>
               </section>
             </div>

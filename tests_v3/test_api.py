@@ -360,6 +360,225 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get(path)
             self.assertEqual(response.status, 404, path)
 
+    async def test_multi_wave_preview_run_wave_and_run_views(self):
+        task = await self.task(
+            name='早晚签到',
+            schedule={'time': '10:20', 'timezone': 'Asia/Shanghai'},
+            steps=[
+                {'type': 'send', 'text': '早安'},
+                {'type': 'send', 'text': '/zao'},
+                {'type': 'send', 'text': '午安', 'at': '14:30', 'jitter_seconds': 300},
+                {'type': 'wait', 'seconds': 0.01},
+                {'type': 'send', 'text': '打卡'},
+            ],
+        )
+        path = f"/api/tasks/{task['id']}"
+        preview = await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)
+        self.assertEqual(preview.status, 200)
+        data = await preview.json()
+        self.assertIn('waves', data)
+        self.assertEqual([w['time'] for w in data['waves']], ['10:20', '14:30'])
+        self.assertEqual(data['waves'][0]['message_count'], 2)
+        self.assertIn('早安 等 2 条消息', data['waves'][0]['summary'])
+        self.assertIn(data['default_wave_index'], (0, 1))
+        self.assertTrue(any('跳过该时段的定时随机延迟' in w for w in data['warnings']))
+
+        token = data['token']
+        # Binding wave_index=1 first, then retrying with wave_index=0 must return 409.
+        first = await self.client.post(path + '/run', json={
+            'revision': 1, 'token': token, 'wave_index': 1,
+        }, headers=self.headers)
+        self.assertEqual(first.status, 200, await first.text())
+        run = (await first.json())['run']
+        self.assertEqual(run['wave'], {'index': 1, 'total': 2, 'time': '14:30'})
+        self.assertNotIn('dedup_key', run)
+        self.assertNotIn('snapshot', run)
+
+        mismatch = await self.client.post(path + '/run', json={
+            'revision': 1, 'token': token, 'wave_index': 0,
+        }, headers=self.headers)
+        self.assertEqual(mismatch.status, 409)
+        self.assertEqual((await mismatch.json())['error']['code'], 'confirmation_mismatch')
+
+        # Same wave_index retry is idempotent.
+        retry = await self.client.post(path + '/run', json={
+            'revision': 1, 'token': token, 'wave_index': 1,
+        }, headers=self.headers)
+        self.assertEqual((await retry.json())['run']['id'], run['id'])
+
+        async with asyncio.timeout(3):
+            while self.rt.store.get_run(run['id'])['status'] in ('queued', 'running'):
+                await asyncio.sleep(0.01)
+        stored = self.rt.store.get_run(run['id'])
+        self.assertTrue(stored['dedup_key'].endswith(':at:14:30'))
+        # Manual execution skips jitter and runs wave 1 steps only (with its relative wait).
+        self.assertEqual([c['text'] for c in self.rt.gateway.calls], ['午安', '打卡'])
+        actions = self.rt.store.list_actions(run['id'])
+        self.assertEqual([a['type'] for a in actions], ['send', 'wait', 'send'])
+        self.assertNotIn('随机延迟', actions[1]['reason'])
+
+        # Task edit/delete must not break historical wave label.
+        edited = await self.client.patch(path, json={'revision': 1, 'name': '改名签到'}, headers=self.headers)
+        self.assertEqual(edited.status, 200)
+        renamed = await (await self.client.get('/api/runs/' + run['id'])).json()
+        self.assertEqual(renamed['run']['wave'], {'index': 1, 'total': 2, 'time': '14:30'})
+        self.assertEqual(renamed['run']['current_task_name'], '改名签到')
+        self.rt.store.delete_task(task['id'], 2)
+        detail = await (await self.client.get('/api/runs/' + run['id'])).json()
+        self.assertEqual(detail['run']['wave'], {'index': 1, 'total': 2, 'time': '14:30'})
+        listing = (await (await self.client.get('/api/runs')).json())['items']
+        self.assertEqual(next(r for r in listing if r['id'] == run['id'])['wave']['time'], '14:30')
+
+        # Out-of-range wave_index rejected.
+        t2 = await self.task(schedule={'time': '08:00', 'timezone': 'Asia/Shanghai'})
+        p2 = await (await self.client.post(f"/api/tasks/{t2['id']}/preview", json={'revision': 1}, headers=self.headers)).json()
+        self.assertNotIn('waves', p2)
+        bad = await self.client.post(f"/api/tasks/{t2['id']}/run", json={
+            'revision': 1, 'token': p2['token'], 'wave_index': 5,
+        }, headers=self.headers)
+        self.assertEqual(bad.status, 422)
+
+    async def test_manual_wave1_reserves_1430_but_wave0_can_still_run(self):
+        task = await self.task(
+            schedule={'time': '10:20', 'timezone': 'Asia/Shanghai'},
+            steps=[
+                {'type': 'send', 'text': '早安'},
+                {'type': 'send', 'text': '午安', 'at': '14:30'},
+            ],
+        )
+        path = f"/api/tasks/{task['id']}"
+        p = await (await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)).json()
+        self.assertEqual(p['default_wave_index'], 0)
+        r1 = await (await self.client.post(path + '/run', json={
+            'revision': 1, 'token': p['token'], 'wave_index': 1,
+        }, headers=self.headers)).json()
+        async with asyncio.timeout(3):
+            while self.rt.store.get_run(r1['run']['id'])['status'] in ('queued', 'running'):
+                await asyncio.sleep(0.01)
+        # Manually trigger wave 0; it uses sign:{id}:{today} and still executes.
+        run0 = await self.rt.engine.enqueue(task['id'], 1, 'manual:w0', 'manual', wave_index=0)
+        await self.settle_engine(run0['id'])
+        texts = [c['text'] for c in self.rt.gateway.calls]
+        self.assertEqual(sorted(texts), ['午安', '早安'])
+        # Preview now marks wave 0 reserved today and picks wave... both reserved -> default 0.
+        p_after = await (await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)).json()
+        self.assertTrue(all(w['reserved_today'] for w in p_after['waves']))
+        self.assertEqual(p_after['default_wave_index'], 0)
+
+    async def test_manual_run_idempotent_replay_omitting_wave_index_across_default_shift(self):
+        task = await self.task(
+            schedule={'time': '10:20', 'timezone': 'Asia/Shanghai'},
+            steps=[
+                {'type': 'send', 'text': '早安'},
+                {'type': 'send', 'text': '午安', 'at': '14:30'},
+            ],
+        )
+        path = f"/api/tasks/{task['id']}"
+        p = await (await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)).json()
+        self.assertEqual(p['default_wave_index'], 0)
+        # Omit wave_index on first submit: default resolves to wave 0 and binds to token.
+        first = await self.client.post(path + '/run', json={'revision': 1, 'token': p['token']}, headers=self.headers)
+        self.assertEqual(first.status, 200, await first.text())
+        run = (await first.json())['run']
+        self.assertEqual(run['wave']['index'], 0)
+        await self.settle_engine(run['id'])
+
+        # Wave 0 is now reserved today, so current-time default_wave_index shifts to wave 1.
+        p_after = await (await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)).json()
+        self.assertEqual(p_after['default_wave_index'], 1)
+
+        # Same-token retry omitting wave_index must replay run 0, never recompute default wave 1.
+        retry = await self.client.post(path + '/run', json={'revision': 1, 'token': p['token']}, headers=self.headers)
+        self.assertEqual(retry.status, 200, await retry.text())
+        replay_run = (await retry.json())['run']
+        self.assertEqual(replay_run['id'], run['id'])
+        self.assertEqual(replay_run['wave']['index'], 0)
+
+        # Explicit wave_index=0 also matches the bound wave.
+        retry_explicit = await self.client.post(
+            path + '/run', json={'revision': 1, 'token': p['token'], 'wave_index': 0}, headers=self.headers)
+        self.assertEqual(retry_explicit.status, 200)
+
+        # Explicit different wave_index on an already-completed token is still a 409 conflict.
+        mismatch = await self.client.post(
+            path + '/run', json={'revision': 1, 'token': p['token'], 'wave_index': 1}, headers=self.headers)
+        self.assertEqual(mismatch.status, 409)
+        self.assertEqual((await mismatch.json())['error']['code'], 'confirmation_mismatch')
+
+        # Also replay without wave_index after task edit removed wave 1 (revision bumped to 2).
+        edited = await self.client.patch(path, json={
+            'revision': 1, 'steps': [{'type': 'send', 'text': '早安'}],
+        }, headers=self.headers)
+        self.assertEqual(edited.status, 200)
+        retry_after_edit = await self.client.post(
+            path + '/run', json={'revision': 1, 'token': p['token']}, headers=self.headers)
+        self.assertEqual(retry_after_edit.status, 200, await retry_after_edit.text())
+        self.assertEqual((await retry_after_edit.json())['run']['id'], run['id'])
+        # Omitted wave_index on replay does not revalidate against new waves; a different explicit wave still conflicts.
+        mismatch_after_edit = await self.client.post(
+            path + '/run', json={'revision': 1, 'token': p['token'], 'wave_index': 1}, headers=self.headers)
+        self.assertEqual(mismatch_after_edit.status, 409)
+
+    async def test_manual_run_revision_conflict_checked_before_wave_index_validation(self):
+        task = await self.task(
+            schedule={'time': '10:20', 'timezone': 'Asia/Shanghai'},
+            steps=[
+                {'type': 'send', 'text': '早安'},
+                {'type': 'send', 'text': '午安', 'at': '14:30'},
+            ],
+        )
+        path = f"/api/tasks/{task['id']}"
+        p = await (await self.client.post(path + '/preview', json={'revision': 1}, headers=self.headers)).json()
+        edited = await self.client.patch(path, json={
+            'revision': 1, 'steps': [{'type': 'send', 'text': '早安'}],
+        }, headers=self.headers)
+        self.assertEqual(edited.status, 200)
+        self.assertEqual((await edited.json())['revision'], 2)
+
+        for wave_index in (1, 9):
+            stale = await self.client.post(path + '/run', json={
+                'revision': 1, 'token': p['token'], 'wave_index': wave_index,
+            }, headers=self.headers)
+            self.assertEqual(stale.status, 409, await stale.text())
+            self.assertEqual((await stale.json())['error']['code'], 'revision_conflict')
+
+        omitted = await self.client.post(
+            path + '/run', json={'revision': 1, 'token': p['token']}, headers=self.headers)
+        self.assertEqual(omitted.status, 409)
+        self.assertEqual((await omitted.json())['error']['code'], 'revision_conflict')
+        self.assertEqual(self.rt.store.list_runs(), [])
+
+    async def test_overview_and_task_views_next_run_at_skip_finished_waves(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo('Asia/Shanghai')
+        now_local = datetime.now(tz)
+        base = (now_local.replace(second=0, microsecond=0) + timedelta(minutes=5)).strftime('%H:%M')
+        later = (now_local.replace(second=0, microsecond=0) + timedelta(hours=3)).strftime('%H:%M')
+        task = await self.task(
+            schedule={'time': base, 'timezone': 'Asia/Shanghai'},
+            steps=[
+                {'type': 'send', 'text': '第一时段'},
+                {'type': 'send', 'text': '第二时段', 'at': later},
+            ],
+        )
+        self.assertIn(task['next_run_at'], (None, task['next_run_at']))
+        detail = await (await self.client.get('/api/tasks')).json()
+        item = next(t for t in detail['items'] if t['id'] == task['id'])
+        local_next = datetime.fromisoformat(item['next_run_at']).astimezone(tz)
+        self.assertEqual(local_next.strftime('%H:%M'), base)
+        # Reserve wave 0 by manual run of wave 0.
+        run0 = await self.rt.engine.enqueue(task['id'], 1, 'manual:0', 'manual', wave_index=0)
+        await self.settle_engine(run0['id'])
+        overview = await (await self.client.get('/api/overview')).json()
+        upcoming = next(t for t in overview['upcoming'] if t['id'] == task['id'])
+        self.assertEqual(datetime.fromisoformat(upcoming['next_run_at']).astimezone(tz).strftime('%H:%M'), later)
+
+    async def settle_engine(self, run_id):
+        async with asyncio.timeout(3):
+            while self.rt.store.get_run(run_id)['status'] in ('queued', 'running'):
+                await asyncio.sleep(0.01)
+
 
 class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
     async def test_deleting_live_account_disconnects_and_removes_local_session(self):

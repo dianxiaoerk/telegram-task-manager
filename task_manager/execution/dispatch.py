@@ -14,6 +14,8 @@ class PendingRun:
     generation: int | None
     event: dict | None
     following: bool = False
+    trigger: str = ''
+    dedup_key: str = ''
 
 
 class RunQueue:
@@ -36,7 +38,8 @@ class RunQueue:
 
     def add(self, run, generation=None):
         key = (run['account_id'], run['target'].casefold())
-        pending = PendingRun(run['id'], run['task_id'], key, generation, run.get('event'))
+        pending = PendingRun(run['id'], run['task_id'], key, generation, run.get('event'),
+                             trigger=run.get('trigger', ''), dedup_key=run.get('dedup_key', ''))
         self.entries[pending.id] = pending
         self._targets.setdefault(key, deque()).append(pending.id)
         self._start_next(key)

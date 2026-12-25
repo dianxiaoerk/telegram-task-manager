@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 import re
 import secrets
@@ -17,6 +17,7 @@ from .models import DomainError, task_activity
 from .tasks.configuration import update_task
 from .tasks.message_links import parse_message_link
 from .tasks.packet_requests import PacketPreview, confirm_packet, preview_packet
+from .tasks.schedule import default_wave_index, task_waves, today_wave_keys
 from .transport import GatewayRejected
 from .transport.submission import is_message_id
 
@@ -44,6 +45,7 @@ class Confirmation:
     message_id: int
     expires: float
     packet: PacketPreview | None = None
+    wave_index: int | None = None
 
 
 def tracked(handler):
@@ -214,7 +216,13 @@ class ControlBot:
         schedule = task['schedule']
         if schedule:
             zone = '北京时间' if schedule['timezone'] == 'Asia/Shanghai' else schedule['timezone']
-            plan = f"每天 {schedule['time']} · {zone}"
+            waves = task_waves(task)
+            times = [wave.time for wave in waves]
+            if len(times) > 3:
+                clock_text = f'{times[0]} 等 {len(times)} 个时段'
+            else:
+                clock_text = '、'.join(times) if times else schedule['time']
+            plan = f"每天 {clock_text} · {zone}"
         else:
             plan = '手动执行' if task['kind'] == 'sign' else '收到匹配消息时'
         text = f"{self.title(task)}\n\n{kind} · {enabled}\n账号{account_state}\n目标 {task['target']}\n{plan}"
@@ -245,15 +253,25 @@ class ControlBot:
         from telethon import Button
 
         task = self._task_at_revision(task_id, int(revision))
+        wave_index = None
+        extra = ''
         if action == 'run':
             self._check_sign(task)
             label = '执行签到并提交真实消息'
+            waves = task_waves(task)
+            if len(waves) > 1:
+                keys = today_wave_keys(task, datetime.now(timezone.utc))
+                reserved = self.runtime.store.reserved_sign_keys(keys)
+                wave_index = default_wave_index(task, reserved)
+                wave = waves[wave_index]
+                extra = f'\n时段 {wave.time}（第 {wave_index + 1}/{len(waves)} 时段）'
         else:
             label = '停用任务' if task['enabled'] else '启用任务'
         token, expires = self._new_confirmation()
-        self.confirmations[token] = Confirmation(task_id, task['revision'], action, event.message_id, expires)
+        self.confirmations[token] = Confirmation(task_id, task['revision'], action, event.message_id, expires,
+                                                 wave_index=wave_index)
         return (
-            f'确认{label}？\n\n{self.title(task)}\n目标 {task["target"]}',
+            f'确认{label}？\n\n{self.title(task)}\n目标 {task["target"]}{extra}',
             [[Button.inline('确认' + label, f'v3:confirm:{token}'),
               Button.inline('返回', f'v3:task:{task_id}')]],
         )
@@ -269,8 +287,14 @@ class ControlBot:
         rt = self.runtime
         if record.action == 'run':
             self._check_sign(task)
-            run = await rt.engine.enqueue(task['id'], task['revision'], 'manual:bot:' + token, 'manual')
-            return f"{self.title(task)}\n执行状态 · {STATUSES[run['status']]}\n可在最近运行查看记录。", self.menu()
+            run = await rt.engine.enqueue(task['id'], task['revision'], 'manual:bot:' + token, 'manual',
+                                          wave_index=record.wave_index)
+            suffix = ''
+            if record.wave_index is not None:
+                waves = task_waves(task)
+                if record.wave_index < len(waves):
+                    suffix = f"\n时段 {waves[record.wave_index].time}"
+            return f"{self.title(task)}\n执行状态 · {STATUSES[run['status']]}{suffix}\n可在最近运行查看记录。", self.menu()
         result = await update_task(rt, task['id'], task['revision'], {'enabled': not task['enabled']}, lambda: None)
         return self.task_details(result)
 

@@ -1061,3 +1061,58 @@
     border-bottom: 0;
   }
 }
+
+.wave-select {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 8px;
+}
+
+.wave-select legend {
+  padding: 0 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.wave-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.wave-option:has(:checked) {
+  border-color: var(--blue);
+  background: var(--blue-light);
+}
+
+.wave-option-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.wave-option-body small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wave-state {
+  font-size: var(--text-xs);
+  color: var(--green);
+}
+
+.wave-state.is-used {
+  color: var(--muted);
+}

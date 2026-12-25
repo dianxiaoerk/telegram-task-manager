@@ -1,25 +1,11 @@
 import { useEffect, useState } from 'react'
-import {
-  ArrowLeft,
-  ArrowRight,
-  History,
-  RefreshCw,
-  Search,
-} from 'lucide-react'
+import { ArrowLeft, ArrowRight, History, RefreshCw, Search } from 'lucide-react'
 import { useWorkbench } from '../context'
 import { RunDetails } from '../features/runs/RunDetails'
 import { activityLabel, dateTime, runLabel, triggerLabel } from '../lib/format'
 import { navigate, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run } from '../types'
-import {
-  Button,
-  Empty,
-  ErrorNotice,
-  Icon,
-  Loading,
-  RunBadge,
-  TaskKindIcon,
-} from '../components/ui'
+import { Button, Empty, ErrorNotice, Icon, Loading, RunBadge, TaskKindIcon } from '../components/ui'
 
 type RunTab = 'all' | 'activity' | 'sign' | 'reply' | 'attention'
 
@@ -31,7 +17,9 @@ export function RunsPage() {
   const urlStatus = route.params.get('status') || ''
 
   const [tab, setTab] = useState<RunTab>(() => (urlStatus === 'attention' ? 'attention' : 'all'))
-  const [status, setStatus] = useState(() => (urlStatus && urlStatus !== 'attention' ? urlStatus : ''))
+  const [status, setStatus] = useState(() =>
+    urlStatus && urlStatus !== 'attention' ? urlStatus : '',
+  )
   const [search, setSearch] = useState('')
   const [localAccount, setLocalAccount] = useState('')
   const [before, setBefore] = useState('')
@@ -239,6 +227,11 @@ export function RunsPage() {
                   </span>
                   <span className="run-trigger-cell">
                     <span>{triggerLabel[run.trigger]}</span>
+                    {run.wave && (
+                      <span className="wave-badge">
+                        时段 {run.wave.time}（{run.wave.index + 1}/{run.wave.total}）
+                      </span>
+                    )}
                     <small>{dateTime(run.created_at)}</small>
                   </span>
                   <RunBadge status={run.status} />

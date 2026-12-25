@@ -11,6 +11,8 @@ import {
 import type { TaskKind } from '../../types'
 import { Button, Field } from '../../components/ui'
 import type { useTaskEditor } from './useTaskEditor'
+import { StepAtInputs } from './StepAtInputs'
+import { clearFirstStepTiming, removeStepAt, scheduleChangePatch } from './signWaves'
 
 export type EditorFields = Pick<
   ReturnType<typeof useTaskEditor>,
@@ -45,7 +47,7 @@ export function KindPicker({ form, update }: EditorFields) {
     </fieldset>
   )
 }
-export function ScheduleFields({ form, update, errors }: EditorFields) {
+export function ScheduleFields({ form, update, change, errors }: EditorFields) {
   const [editingCustom, setEditingCustom] = useState(false)
   const custom = editingCustom || !commonTimezones.has(form.timezone)
   return (
@@ -54,7 +56,7 @@ export function ScheduleFields({ form, update, errors }: EditorFields) {
         <input
           type="checkbox"
           checked={form.scheduled}
-          onChange={(event) => update('scheduled', event.target.checked)}
+          onChange={(event) => change(scheduleChangePatch(form, event.target.checked))}
         />
         <span>
           <strong>每天在指定时间运行</strong>
@@ -192,11 +194,13 @@ export function DelayFields({
     <fieldset className="activity-delay" aria-describedby={`task-step-${index}-delay-preview`}>
       <legend>点击前等待</legend>
       <div className="activity-delay-modes">
-        {([
-          ['immediate', '立即执行'],
-          ['fixed', '固定延迟'],
-          ['random', '随机区间'],
-        ] as const).map(([value, label]) => (
+        {(
+          [
+            ['immediate', '立即执行'],
+            ['fixed', '固定延迟'],
+            ['random', '随机区间'],
+          ] as const
+        ).map(([value, label]) => (
           <label key={value}>
             <input
               type="radio"
@@ -227,7 +231,9 @@ export function DelayFields({
           </Field>
           {random && (
             <>
-              <span className="activity-delay-range" aria-hidden="true">～</span>
+              <span className="activity-delay-range" aria-hidden="true">
+                ～
+              </span>
               <Field
                 label="最长等待（秒）"
                 htmlFor={`task-step-${index}-max`}
@@ -314,7 +320,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
   const move = (index: number, direction: number) => {
     const steps = [...form.steps]
     ;[steps[index], steps[index + direction]] = [steps[index + direction], steps[index]]
-    update('steps', steps)
+    update('steps', clearFirstStepTiming(steps))
   }
 
   return (
@@ -356,6 +362,8 @@ export function StepFields({ form, update, errors }: EditorFields) {
                             delayMode: undefined,
                             delay: undefined,
                             delayMax: undefined,
+                            at: undefined,
+                            jitter: undefined,
                           }
                         : item,
                     ),
@@ -419,6 +427,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
                   />
                 )}
               </Field>
+              <StepAtInputs form={form} update={update} errors={errors} index={index} />
               {step.type === 'wait' && (
                 <Field label="随机上限（秒）" htmlFor={`task-max-${index}`}>
                   <input
@@ -462,12 +471,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
                 className="icon-button danger-text"
                 icon={Trash2}
                 aria-label={`删除第 ${index + 1} 步`}
-                onClick={() =>
-                  update(
-                    'steps',
-                    form.steps.filter((_, at) => at !== index),
-                  )
-                }
+                onClick={() => update('steps', removeStepAt(form.steps, index))}
               />
             </div>
             {form.kind === 'monitor' && step.type === 'click' && (
