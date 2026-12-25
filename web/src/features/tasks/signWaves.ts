@@ -51,11 +51,36 @@ export function worstWaveWait(steps: StepInput[]): number {
   return Math.max(0, ...waveWorstWaits(steps))
 }
 
-function withoutTiming(step: StepInput): StepInput {
+export function withoutStepTiming(step: StepInput): StepInput {
   const next = { ...step }
   delete next.at
   delete next.jitter
   return next
+}
+
+const withoutTiming = withoutStepTiming
+
+export function clearFirstStepTiming(steps: StepInput[]): StepInput[] {
+  return steps.map((step, index) =>
+    index === 0 && (step.at !== undefined || step.jitter !== undefined)
+      ? withoutTiming(step)
+      : step,
+  )
+}
+
+export function removeStepAt(steps: StepInput[], index: number): StepInput[] {
+  return clearFirstStepTiming(steps.filter((_, at) => at !== index))
+}
+
+export function scheduleChangePatch(form: TaskForm, scheduled: boolean): Partial<TaskForm> {
+  return scheduled
+    ? { scheduled: true }
+    : {
+        scheduled: false,
+        steps: form.steps.map((step) =>
+          step.at !== undefined || step.jitter !== undefined ? withoutTiming(step) : step,
+        ),
+      }
 }
 
 export function newWait(delay: Delay): StepInput {

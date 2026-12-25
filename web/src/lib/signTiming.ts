@@ -161,10 +161,8 @@ export function computeSignTimeline(form: TaskForm): SignTimeline {
       }
     }
     const timeLabel =
-      step.at !== undefined && form.scheduled
-        ? Number.isNaN(minSec)
-          ? '时间待定'
-          : formatClockRange(minSec, maxSec)
+      !Number.isFinite(minSec) || !Number.isFinite(maxSec)
+        ? '时间待定'
         : form.scheduled
           ? formatClockRange(minSec, maxSec)
           : formatOffsetRange(minSec, maxSec)

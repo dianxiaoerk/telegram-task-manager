@@ -1018,3 +1018,17 @@
 .step-at-inputs .field:only-child {
   grid-column: 1 / -1;
 }
+
+.step-at-cleanup {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.step-at-cleanup .field-hint {
+  margin: 0;
+  flex: 1 1 220px;
+}

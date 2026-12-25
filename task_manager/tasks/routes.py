@@ -113,25 +113,30 @@ async def run_task(request):
         raise DomainError('confirmation_expired', '确认已失效，请重新预览', 409)
     if record['task_id'] != request.match_info['id'] or revision(data) != record['revision']:
         raise DomainError('confirmation_mismatch', '确认不属于当前任务版本', 409)
+    if record['run_id']:
+        requested = data.get('wave_index')
+        if requested is not None:
+            bound = record.get('wave_index')
+            same_wave = type(requested) is int and (requested == bound or (bound is None and requested == 0))
+            if not same_wave:
+                raise DomainError('confirmation_mismatch', '确认的执行时段与首次提交不一致，请重新预览', 409)
+        run = rt.store.get_run(record['run_id'])
+        view, = run_views(rt.store, [run])
+        return web.json_response({'run': view})
     task = rt.store.get_task(record['task_id'])
+    if task['revision'] != record['revision']:
+        raise DomainError('revision_conflict', '任务已更新，请刷新后重新确认', 409)
     requested_wave = _requested_wave(data, task)
     if requested_wave is None and task.get('schedule'):
         requested_wave = default_wave_for(rt, task)
-    if record.get('wave_index') is not None and record['wave_index'] != requested_wave:
-        raise DomainError('confirmation_mismatch', '确认的执行时段与首次提交不一致，请重新预览', 409)
+    account = rt.store.get_account(record['account_id'])
+    if (account['revision'] != record['account_revision'] or not account['enabled']
+            or rt.gateway.generation(account['id']) != record['generation']):
+        raise DomainError('confirmation_expired', '账号设置或连接已变化，请重新预览', 409)
+    run = await rt.engine.enqueue(record['task_id'], record['revision'], 'manual:' + token, 'manual',
+                                  wave_index=requested_wave)
     record['wave_index'] = requested_wave
-    if record['run_id']:
-        run = rt.store.get_run(record['run_id'])
-    else:
-        if task['revision'] != record['revision']:
-            raise DomainError('revision_conflict', '任务已更新，请刷新后重新确认', 409)
-        account = rt.store.get_account(record['account_id'])
-        if (account['revision'] != record['account_revision'] or not account['enabled']
-                or rt.gateway.generation(account['id']) != record['generation']):
-            raise DomainError('confirmation_expired', '账号设置或连接已变化，请重新预览', 409)
-        run = await rt.engine.enqueue(record['task_id'], record['revision'], 'manual:' + token, 'manual',
-                                      wave_index=requested_wave)
-        record['run_id'] = run['id']
+    record['run_id'] = run['id']
     view, = run_views(rt.store, [run])
     return web.json_response({'run': view})
 

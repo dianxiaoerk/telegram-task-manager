@@ -9,10 +9,6 @@ import { DEFAULT_INTERVAL, STEP_LIMIT, WAVE_WAIT_LIMIT, newWait, worstWaveWait }
 type Delay = Pick<StepInput, 'value' | 'maxValue'>
 export type BatchMode = 'import' | 'interval'
 
-export function longestWait({ value, maxValue }: Delay) {
-  return Number(maxValue?.trim() || value)
-}
-
 export function delayError({ value, maxValue }: Delay) {
   const min = Number(value)
   if (!value.trim() || !Number.isFinite(min) || min < 0 || min > 3600)
@@ -152,14 +148,13 @@ export function BatchPanel({
   const preview = importing
     ? importPreview(steps, values, delay, append)
     : applyIntervalBatch(steps, delay)
-  const total = importing
-    ? preview.reduce((sum, s) => sum + (s.type === 'wait' ? longestWait(s) : 0), 0)
-    : worstWaveWait(preview)
+  const previewMultiWave = preview.some((s) => s.type === 'send' && s.at !== undefined)
+  const total = worstWaveWait(preview)
   const error =
     tooLong >= 0
       ? `第 ${tooLong + 1} 条导入消息超过 4096 个字符，请缩短后再导入。`
       : !invalidDelay
-        ? limitError(preview.length, total, hasScheduled)
+        ? limitError(preview.length, total, previewMultiWave)
         : undefined
   const importAction = append ? '追加' : '替换'
   const action = importing

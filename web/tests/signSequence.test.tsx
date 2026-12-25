@@ -407,3 +407,63 @@ describe('群组签到「按间隔 / 指定时间」切换', () => {
     )
   })
 })
+
+describe('按行导入的单波次等待上限', () => {
+  const formWith = (steps: StepInput[]) => ({
+    ...toForm(undefined, 'acc-1'),
+    name: '多时段签到',
+    target: '@example_bot',
+    scheduled: true,
+    time: '10:20',
+    steps,
+  })
+
+  it('各时段按含 jitter 的独立预算校验：全局等待超 7200 但单波次未超可正常导入', () => {
+    // Wave 0 waits upper = 3000 + 3000 = 6000; Wave 1 = jitter 3000 + waits 3000 + 1000 = 7000.
+    // Global wait sum = 10000 (> 7200), yet each wave budget <= 7200 per backend/form validation.
+    const a = send('a', '早')
+    const stepsInit = [
+      a,
+      wait('w0a', '0', '3000'),
+      send('a2', '早二'),
+      wait('w0b', '0', '3000'),
+      send('a3', '早三'),
+      timed('c', '午', { at: '14:30', jitter: '3000' }),
+      wait('w1a', '0', '3000'),
+      send('d', '午二'),
+      wait('w1b', '0', '1000'),
+      send('d2', '午三'),
+    ]
+    const steps = mount(stepsInit, {}, true, '10:20')
+
+    fireEvent.click(button('按行导入'))
+    fill('每行一条消息', '晚一\n晚二')
+    fill('新增间隔（秒）', '0')
+    expect(document.querySelector('.sign-batch [role="alert"]')).toBeNull()
+    expect(button('追加 2 条消息')).toBeEnabled()
+    fireEvent.click(button('追加 2 条消息'))
+    const appended = steps()
+    expect(appended).toHaveLength(12)
+    expect(validateForm(formWith(appended))).toEqual({})
+  })
+
+  it('跨时段全局等待未超 7200 但末波含 jitter 超 7200 时同样拦截', () => {
+    const a = send('a', '早')
+    const b = send('b', '早二')
+    const c = timed('c', '午', { at: '14:30', jitter: '3500' })
+    const w1 = wait('w1', '0', '3500')
+    const d = send('d', '午二')
+    const steps = mount([a, wait('w0s', '0', '500'), b, c, w1, d], {}, true, '10:20')
+    fireEvent.click(button('按行导入'))
+    fill('每行一条消息', '晚一\n晚二')
+    fill('新增间隔（秒）', '250')
+    fill('新增间隔随机上限（秒）', '300')
+    // Wave 1 budget = 3500 (jitter) + 3500 (w1) + 2 * 300 = 7600 > 7200.
+    expect(document.querySelector('.sign-batch [role="alert"]')).toHaveTextContent(
+      '单个时段内累计等待最多 7200 秒',
+    )
+    expect(button('追加 2 条消息')).toBeDisabled()
+    expect(steps()).toHaveLength(6)
+    expect(validateForm(formWith(steps()))['step-2-at']).toBeUndefined()
+  })
+})

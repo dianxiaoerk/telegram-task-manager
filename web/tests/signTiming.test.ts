@@ -78,6 +78,27 @@ describe('signTiming 纯函数时间线', () => {
     expect(tl.datePill).toBe('定时触发 · 10:20 / 14:30 (北京时间)')
   })
 
+  it('指定时间留空或无效时，紧随其后的间隔气泡优雅降级且不出现 NaN', () => {
+    for (const at of ['', '14:']) {
+      const form = {
+        ...toForm(),
+        scheduled: true,
+        time: '10:20',
+        steps: [
+          s('a', '/zao'),
+          s('b', '待填时间', { at }),
+          w('w1', '60', '120'),
+          s('c', '后续间隔消息'),
+        ],
+      }
+      const tl = computeSignTimeline(form)
+      const bubbles = tl.rows.filter((r) => r.type === 'bubble')
+      expect(bubbles.map((b) => b.timeLabel)).toEqual(['10:20', '时间待定', '时间待定'])
+      for (const b of bubbles) expect(b.timeLabel).not.toContain('NaN')
+      expect(tl.datePill).not.toContain('NaN')
+    }
+  })
+
   it('跨午夜间隔与波次溢出提示', () => {
     const crossMidnight = {
       ...toForm(),
