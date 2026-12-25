@@ -13,6 +13,7 @@ import {
 import { Icon } from '../../components/ui'
 import { initial, lines, timezoneLabel } from '../../lib/format'
 import { clickDelayPreview } from '../../lib/clickDelay'
+import { computeSignTimeline, datePillText } from '../../lib/signTiming'
 import { normalizeTarget, toDraft } from '../../lib/taskForm'
 import type { TaskForm } from '../../lib/taskForm'
 import type { Account } from '../../types'
@@ -48,9 +49,7 @@ export function TelegramPreview({
           <Icon icon={Send} size={13} />
           Telegram 实时预览
         </span>
-        <span className="tg-preview-state">
-          {form.enabled ? '保存后将启用' : '保存为未启用'}
-        </span>
+        <span className="tg-preview-state">{form.enabled ? '保存后将启用' : '保存为未启用'}</span>
       </div>
 
       <div className="tg-chat-frame">
@@ -65,75 +64,87 @@ export function TelegramPreview({
         </header>
 
         <div className="tg-chat-body">
-          {form.kind === 'sign' && (
-            <>
-              <div className="tg-date-pill">
-                <Icon icon={Clock3} size={12} />
-                {form.scheduled
-                  ? `定时触发 · 每天 ${form.time || '09:00'} (${timezoneLabel(form.timezone)})`
-                  : '手动触发 · 在详情中确认发送'}
-              </div>
-              {form.steps.map((step, index) => {
-                if (step.type === 'wait') {
-                  const waitText =
-                    step.maxValue?.trim() && Number(step.maxValue) > Number(step.value)
-                      ? `间隔 ${step.value || '0'}–${step.maxValue} 秒（随机）`
-                      : `间隔 ${step.value || '0'} 秒`
-                  return (
-                    <div key={step.id} className="tg-system-pill">
-                      <Icon icon={Timer} size={12} />
-                      {waitText}
-                    </div>
-                  )
-                }
-                if (step.type === 'click') {
-                  return (
-                    <div key={step.id} className="tg-system-pill">
-                      <Icon icon={MousePointerClick} size={12} />
-                      点击私聊回复按钮「{step.value.trim() || '待填写按钮'}」
-                    </div>
-                  )
-                }
-                if (step.type === 'random-send') {
-                  const choices = lines(step.value)
-                  return (
-                    <div key={step.id} className="tg-bubble tg-bubble-out">
-                      <span className="tg-bubble-tag">
-                        <Icon icon={Shuffle} size={12} />
-                        随机发言（{choices.length} 条备选）
-                      </span>
-                      <p className="pre-wrap">{choices[0] || '请输入至少 2 条备选消息…'}</p>
-                      {choices.length > 1 && (
-                        <div className="tg-choice-chips">
-                          {choices.slice(1, 4).map((choice, idx) => (
-                            <span key={idx}>{choice}</span>
-                          ))}
-                          {choices.length > 4 && <span>+{choices.length - 4}</span>}
-                        </div>
-                      )}
-                      <span className="tg-bubble-time">
-                        第 {index + 1} 步 <Icon icon={CheckCheck} size={13} />
-                      </span>
-                    </div>
-                  )
-                }
-                return (
-                  <div key={step.id} className="tg-bubble tg-bubble-out">
-                    <p className="pre-wrap">{step.value.trim() || '待填写签到指令…'}</p>
-                    <span className="tg-bubble-time">
-                      {form.scheduled ? form.time || '09:00' : '手动'} <Icon icon={CheckCheck} size={13} />
-                    </span>
+          {form.kind === 'sign' &&
+            (() => {
+              const timeline = computeSignTimeline(form)
+              return (
+                <>
+                  <div className="tg-date-pill">
+                    <Icon icon={Clock3} size={12} />
+                    {datePillText(form, timezoneLabel(form.timezone))}
                   </div>
-                )
-              })}
-            </>
-          )}
+                  {timeline.rows.map((row) => {
+                    const { key, step, index } = row
+                    if (row.type === 'wait') {
+                      return (
+                        <div key={key} className="tg-system-pill">
+                          <Icon icon={Timer} size={12} />
+                          {row.text}
+                        </div>
+                      )
+                    }
+                    if (row.type === 'at') {
+                      return (
+                        <div key={key} className="tg-system-pill tg-at-pill">
+                          <Icon icon={Clock3} size={12} />
+                          {row.text}
+                        </div>
+                      )
+                    }
+                    if (row.type === 'click') {
+                      return (
+                        <div key={key} className="tg-system-pill">
+                          <Icon icon={MousePointerClick} size={12} />
+                          点击私聊回复按钮「{step.value.trim() || '待填写按钮'}」
+                        </div>
+                      )
+                    }
+                    if (step.type === 'random-send') {
+                      const choices = lines(step.value)
+                      return (
+                        <div key={key} className="tg-bubble tg-bubble-out">
+                          <span className="tg-bubble-tag">
+                            <Icon icon={Shuffle} size={12} />
+                            随机发言（{choices.length} 条备选）
+                          </span>
+                          <p className="pre-wrap">{choices[0] || '请输入至少 2 条备选消息…'}</p>
+                          {choices.length > 1 && (
+                            <div className="tg-choice-chips">
+                              {choices.slice(1, 4).map((choice, idx) => (
+                                <span key={idx}>{choice}</span>
+                              ))}
+                              {choices.length > 4 && <span>+{choices.length - 4}</span>}
+                            </div>
+                          )}
+                          <span className="tg-bubble-time">
+                            {row.timeLabel} <Icon icon={CheckCheck} size={13} />
+                          </span>
+                        </div>
+                      )
+                    }
+                    return (
+                      <div key={key} className="tg-bubble tg-bubble-out" data-step-index={index}>
+                        <p className="pre-wrap">{step.value.trim() || '待填写签到指令…'}</p>
+                        <span className="tg-bubble-time">
+                          {row.timeLabel} <Icon icon={CheckCheck} size={13} />
+                        </span>
+                      </div>
+                    )
+                  })}
+                  {timeline.warnings.length > 0 && (
+                    <div className="tg-overlap-warning" role="status">
+                      {timeline.warnings.map((warning, idx) => (
+                        <p key={idx}>{warning}</p>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )
+            })()}
 
           {form.kind === 'monitor' && (
             <>
-              <div className="tg-date-pill">
-                收到新消息或编辑时实时监听
-              </div>
+              <div className="tg-date-pill">收到新消息或编辑时实时监听</div>
               <div className="tg-bubble tg-bubble-in">
                 <span className="tg-bubble-sender">
                   {form.sender.trim() ||
@@ -153,7 +164,8 @@ export function TelegramPreview({
                           <mark className="tg-mark">{word}</mark>
                         </span>
                       ))}
-                      {includeWords.length > 3 ? ` 等 ${includeWords.length} 个词` : ''} 已开启，点击下方按钮参与。
+                      {includeWords.length > 3 ? ` 等 ${includeWords.length} 个词` : ''}{' '}
+                      已开启，点击下方按钮参与。
                     </>
                   ) : (
                     '（正文关键词留空：将按按钮文字或发送者条件匹配群消息）'
@@ -194,7 +206,9 @@ export function TelegramPreview({
                   <div className="tg-bot-flow-head">
                     <Icon icon={packet.mode === 'mini_app' ? Ticket : Bot} size={14} />
                     <strong>{packetFlowName(packet.mode, activity)}</strong>
-                    <span>{packet.private_only ? '仅私聊' : '跟进'} {packet.bot.trim() || '待填机器人'}</span>
+                    <span>
+                      {packet.private_only ? '仅私聊' : '跟进'} {packet.bot.trim() || '待填机器人'}
+                    </span>
                   </div>
                   <div className="tg-bot-flow-tags">
                     <span>等待上限 {packet.timeout || 30}s</span>
@@ -231,9 +245,7 @@ export function TelegramPreview({
 
           {form.kind === 'reply' && (
             <>
-              <div className="tg-date-pill">
-                每日回复上限 {form.daily_limit || '1'} 次
-              </div>
+              <div className="tg-date-pill">每日回复上限 {form.daily_limit || '1'} 次</div>
               <div className="tg-bubble tg-bubble-in">
                 <span className="tg-bubble-sender">{form.sender.trim() || '群成员'}</span>
                 <p>

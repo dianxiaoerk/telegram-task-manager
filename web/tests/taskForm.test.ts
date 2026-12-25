@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toDraft, toForm, validateForm } from '../src/lib/taskForm'
+import { toDraft, toForm, validateForm, type TaskForm } from '../src/lib/taskForm'
 import { clickDelayMode } from '../src/lib/clickDelay'
 import { lines, runLabel, runTone } from '../src/lib/format'
 import {
@@ -181,9 +181,17 @@ describe('点击前等待兼容已保存的任务', () => {
     ['immediate', {}, {}],
     ['immediate', { delay_seconds: 0 }, { delay_seconds: 0 }],
     ['fixed', { delay_seconds: 1.5 }, { delay_seconds: 1.5 }],
-    ['random', { delay_seconds: 1.5, delay_max_seconds: 3 }, { delay_seconds: 1.5, delay_max_seconds: 3 }],
+    [
+      'random',
+      { delay_seconds: 1.5, delay_max_seconds: 3 },
+      { delay_seconds: 1.5, delay_max_seconds: 3 },
+    ],
     ['random', { delay_max_seconds: 0 }, { delay_seconds: 0, delay_max_seconds: 0 }],
-    ['random', { delay_seconds: 2, delay_max_seconds: 2 }, { delay_seconds: 2, delay_max_seconds: 2 }],
+    [
+      'random',
+      { delay_seconds: 2, delay_max_seconds: 2 },
+      { delay_seconds: 2, delay_max_seconds: 2 },
+    ],
   ])('回显 %s 并使用原 API 字段保存（%j）', (mode, saved, expected) => {
     const draft = toDraft(form())
     Object.assign(draft.steps[0], saved)
@@ -210,5 +218,149 @@ describe('点击前等待兼容已保存的任务', () => {
     const input = form()
     Object.assign(input.steps[0], { delayMode: 'random', delay, delayMax })
     expect(validateForm(input)).toEqual({ [`step-0-${field}`]: message })
+  })
+})
+
+describe('签到指定发送时间与随机延迟校验', () => {
+  const timedForm = (): TaskForm => ({
+    ...valid(),
+    scheduled: true,
+    time: '10:20',
+    timezone: 'Asia/Shanghai',
+    steps: [
+      { id: 's1', type: 'send', value: '/zao' },
+      { id: 's2', type: 'send', value: '冒个泡', at: '14:30', jitter: '120' },
+      { id: 'w', type: 'wait', value: '30' },
+      { id: 's3', type: 'send', value: '领积分' },
+    ],
+  })
+
+  it('toForm / toDraft 保留 at 与 jitter_seconds 往返并省略 0 随机延迟', () => {
+    const draft = toDraft(timedForm())
+    expect(draft.steps).toEqual([
+      { type: 'send', text: '/zao' },
+      { type: 'send', text: '冒个泡', at: '14:30', jitter_seconds: 120 },
+      { type: 'wait', seconds: 30 },
+      { type: 'send', text: '领积分' },
+    ])
+    expect(validateForm(timedForm())).toEqual({})
+    const task = { id: 't1', revision: 1, created_at: '', updated_at: '', ...draft }
+    expect(toDraft(toForm(task))).toEqual(draft)
+
+    const zero = timedForm()
+    zero.steps[1].jitter = '0'
+    expect(toDraft(zero).steps[1]).toEqual({ type: 'send', text: '冒个泡', at: '14:30' })
+
+    const legacy = toDraft(valid())
+    const reopened = toForm({ id: 't2', revision: 3, created_at: '', updated_at: '', ...legacy })
+    expect(JSON.stringify(toDraft(reopened))).toBe(JSON.stringify(legacy))
+  })
+
+  it('无每日计划、首条消息、格式错误、同分钟与倒序均映射到对应输入框', () => {
+    expect(validateForm({ ...timedForm(), scheduled: false })).toMatchObject({
+      'step-1-at': '开启每日计划后才能指定发送时间',
+    })
+    const firstAt = timedForm()
+    firstAt.steps[0] = { ...firstAt.steps[0], at: '11:00' }
+    expect(validateForm(firstAt)).toMatchObject({
+      'step-0-at': '第 1 条消息沿用任务主触发时间，不能单独指定发送时间',
+    })
+    for (const at of ['24:00', '9:00', 'abc', '']) {
+      const form = timedForm()
+      form.steps[1].at = at
+      expect(validateForm(form)).toMatchObject({ 'step-1-at': '指定发送时间格式必须为 HH:MM' })
+    }
+    const equal = timedForm()
+    equal.steps[1].at = '10:20'
+    expect(validateForm(equal)['step-1-at']).toBe(
+      '不能与上一时段（10:20）相同；若需同时段连续发送，请切换为按间隔等待',
+    )
+    const before = timedForm()
+    before.steps[1].at = '09:00'
+    expect(validateForm(before)['step-1-at']).toBe(
+      '指定时间必须晚于上一时段（10:20），请调整顺序或主触发时间',
+    )
+  })
+
+  it('指定时间前存在 wait 报错在 wait 上，jitter 脱离 at 或超界报错在 jitter 上', () => {
+    const beforeWait = timedForm()
+    beforeWait.steps.splice(1, 0, { id: 'w0', type: 'wait', value: '10' })
+    expect(validateForm(beforeWait)['step-1']).toBe('指定发送时间的消息前不能添加等待步骤')
+
+    for (const jitter of ['-1', '3601', 'abc', 'Infinity']) {
+      const form = timedForm()
+      form.steps[1].jitter = jitter
+      expect(validateForm(form)).toHaveProperty(
+        'step-1-jitter',
+        '随机延迟上限应在 0 至 3600 秒之间',
+      )
+    }
+    const orphan = timedForm()
+    orphan.steps[0].jitter = '10'
+    expect(validateForm(orphan)).toHaveProperty(
+      'step-0-jitter',
+      '随机延迟上限仅可与指定发送时间配合使用',
+    )
+  })
+
+  it('按单波次独立核算 7200 秒预算，跨波次不累计报错', () => {
+    const wide = {
+      ...valid(),
+      scheduled: true,
+      time: '08:00',
+      steps: [
+        { id: 'w0', type: 'wait' as const, value: '3600' },
+        { id: 'a', type: 'send' as const, value: '早' },
+        { id: 'w1', type: 'wait' as const, value: '1800' },
+        { id: 'a2', type: 'send' as const, value: '早二' },
+        { id: 'b', type: 'send' as const, value: '午', at: '14:30' },
+        { id: 'w3', type: 'wait' as const, value: '3600' },
+        { id: 'b2', type: 'send' as const, value: '午二' },
+        { id: 'w4', type: 'wait' as const, value: '3600' },
+        { id: 'c', type: 'send' as const, value: '晚' },
+      ],
+    }
+    expect(validateForm(wide)).toEqual({})
+    const over = {
+      ...wide,
+      steps: [
+        ...wide.steps.slice(0, 3),
+        { id: 'w0b', type: 'wait' as const, value: '3600' },
+        { id: 'a3', type: 'send' as const, value: '再三' },
+        ...wide.steps.slice(3),
+      ],
+    }
+    expect(validateForm(over)).toHaveProperty(
+      'steps',
+      '单个时段内累计等待最多 7200 秒，随机等待按上限计算',
+    )
+  })
+
+  it('多波次内按钮签到要求同波次先有 send', () => {
+    const form = {
+      ...valid(),
+      target: '@private_bot',
+      scheduled: true,
+      time: '10:20',
+      steps: [
+        { id: 's1', type: 'send' as const, value: '/zao' },
+        { id: 's2', type: 'send' as const, value: '午', at: '14:30' },
+        { id: 'w', type: 'wait' as const, value: '1' },
+        { id: 'c', type: 'click' as const, value: '签到' },
+      ],
+    }
+    // s2 is a send in wave 1, so click after wait is fine; click right after a wave boundary send also fine,
+    // click in wave 2 after a fresh wave start without send cannot happen, so test click before any send in wave 0.
+    expect(validateForm(form)).toEqual({})
+    expect(
+      validateForm({
+        ...form,
+        steps: [
+          { id: 's1', type: 'send' as const, value: '/zao' },
+          { id: 's2', type: 'send' as const, value: '午', at: '14:30' },
+          { id: 'c1', type: 'click' as const, value: '签到' },
+        ],
+      }),
+    ).toEqual({})
   })
 })

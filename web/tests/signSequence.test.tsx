@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { SignSequence, supportsSignSequence } from '../src/features/tasks/SignSequence'
-import { toForm, type StepInput, type TaskForm } from '../src/lib/taskForm'
+import { toDraft, toForm, validateForm, type StepInput, type TaskForm } from '../src/lib/taskForm'
 
 const send = (id: string, value = id) => ({ id, type: 'send' as const, value })
 const wait = (id: string, value: string, maxValue?: string) => ({
@@ -13,8 +13,13 @@ const wait = (id: string, value: string, maxValue?: string) => ({
   maxValue,
 })
 
-function mount(steps: StepInput[], errors: Record<string, string> = {}) {
-  let form = { ...toForm(), steps }
+function mount(
+  steps: StepInput[],
+  errors: Record<string, string> = {},
+  scheduled = true,
+  time = '09:00',
+) {
+  let form = { ...toForm(), scheduled, time, steps }
   function change(fields: Partial<TaskForm>) {
     form = { ...form, ...fields }
     view.rerender(editor())
@@ -290,5 +295,115 @@ describe('群组签到消息', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('7200 秒')
     fill('第 2 条前间隔随机上限（秒）', '1800')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+const timed = (id: string, value: string, extra: Partial<StepInput>) => ({
+  ...send(id, value),
+  ...extra,
+})
+describe('群组签到「按间隔 / 指定时间」切换', () => {
+  it('scheduled=false 禁用指定发送时间单选并显示提示', () => {
+    mount([send('a', '签到'), send('b', '打卡')], {}, false)
+    expect(screen.getByRole('radio', { name: '指定发送时间' })).toBeDisabled()
+    expect(screen.getByText(/开启每日计划后可用/)).toBeInTheDocument()
+  })
+
+  it('按间隔 → 指定时间自动移除前邻间隔并推算 +60 分钟，支持修改时间与随机延迟', async () => {
+    const user = userEvent.setup()
+    const a = send('a', '签到')
+    const gap = wait('gap', '5')
+    const b = send('b', '/checkin')
+    const steps = mount([a, gap, b], {}, true, '09:00')
+    await user.click(screen.getByRole('radio', { name: '指定发送时间' }))
+    expect(steps()).toEqual([
+      a,
+      expect.objectContaining({ type: 'send', value: '/checkin', at: '10:00' }),
+    ])
+    fill('第 2 条发送时间', '14:30')
+    fill('随机延迟上限（秒）', '120')
+    expect(steps()[1]).toMatchObject({
+      type: 'send',
+      value: '/checkin',
+      at: '14:30',
+      jitter: '120',
+    })
+    await user.click(screen.getByRole('radio', { name: '按间隔等待' }))
+    expect(steps()).toEqual([
+      a,
+      expect.objectContaining({ type: 'wait', value: '5' }),
+      expect.objectContaining({ type: 'send', value: '/checkin' }),
+    ])
+    expect(steps()[2]).not.toHaveProperty('at')
+    expect(steps()[2]).not.toHaveProperty('jitter')
+  })
+
+  it('move 只交换消息内容并保持时间槽位，remove(0) 清除新首条的 at', () => {
+    const a = send('a', '早')
+    const b = timed('b', '午', { at: '14:30', jitter: '60' })
+    const c = timed('c', '晚', { at: '20:00' })
+    const steps = mount([a, b, c], {}, true, '10:20')
+    fireEvent.click(button('上移第 3 条消息'))
+    expect(steps()).toMatchObject([
+      { value: '早' },
+      { value: '晚', at: '14:30', jitter: '60' },
+      { value: '午', at: '20:00' },
+    ])
+    fireEvent.click(button('删除第 1 条消息'))
+    const result = steps()
+    expect(result).toHaveLength(2)
+    expect(result[0]).toMatchObject({ value: '晚' })
+    expect(result[0].at).toBeUndefined()
+    expect(result[0].jitter).toBeUndefined()
+    expect(result[1]).toMatchObject({ value: '午', at: '20:00' })
+  })
+
+  it('批量设置间隔保留指定发送时间消息', () => {
+    const a = send('a', '早')
+    const b = timed('b', '午', { at: '14:30', jitter: '60' })
+    const c = timed('c', '晚', { at: '20:00' })
+    const d = send('d', '夜')
+    const steps = mount([a, b, c, d], {}, true, '10:20')
+    fireEvent.click(button('批量设置间隔'))
+    fill('统一间隔（秒）', '15')
+    fireEvent.click(button('应用到 1 个间隔'))
+    const result = steps()
+    expect(result.filter((s) => s.at !== undefined)).toEqual([
+      expect.objectContaining({ value: '午', at: '14:30', jitter: '60' }),
+      expect.objectContaining({ value: '晚', at: '20:00' }),
+    ])
+    expect(result[result.length - 2]).toMatchObject({ type: 'wait', value: '15' })
+  })
+
+  const validBase = () => ({
+    ...toForm(undefined, 'acc-1'),
+    name: '每日签到',
+    target: '@test_bot',
+    scheduled: true,
+    time: '10:20',
+  })
+
+  it('取消每日计划后保留已输入的 at 并由校验提示', () => {
+    const form = {
+      ...validBase(),
+      scheduled: false,
+      steps: [send('a', '早'), timed('b', '午', { at: '14:30' })],
+    }
+    expect(validateForm(form)['step-1-at']).toBe('开启每日计划后才能指定发送时间')
+    const ok = { ...form, scheduled: true }
+    expect(validateForm(ok)).toEqual({})
+    expect(toDraft(ok).steps[1]).toEqual({ type: 'send', text: '午', at: '14:30' })
+  })
+
+  it('支持对指定时间与顺序给出严格递增校验', () => {
+    const base = validBase()
+    const same = { ...base, steps: [send('a', '早'), timed('b', '午', { at: '10:20' })] }
+    expect(validateForm(same)['step-1-at']).toContain('不能与上一时段（10:20）相同')
+    const earlier = { ...base, steps: [send('a', '早'), timed('b', '午', { at: '09:00' })] }
+    expect(validateForm(earlier)['step-1-at']).toContain('指定时间必须晚于上一时段（10:20）')
+    const first = { ...base, steps: [timed('a', '早', { at: '11:00' }), send('b', '午')] }
+    expect(validateForm(first)['step-0-at']).toBe(
+      '第 1 条消息沿用任务主触发时间，不能单独指定发送时间',
+    )
   })
 })

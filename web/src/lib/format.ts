@@ -88,14 +88,34 @@ export function durationLabel(start?: string | null, end?: string | null) {
   return secs ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`
 }
 
+export function formatHHMMInZone(value?: string | null, timeZone = 'Asia/Shanghai') {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone,
+    }).format(date)
+  } catch {
+    return timeOnly(value)
+  }
+}
+
 export function stepLabel(step: Step) {
-  if ('choices' in step) return `随机发送其中一条\n${step.choices.join('\n')}`
+  const timing =
+    step.type === 'send' && step.at !== undefined
+      ? `指定时间 ${step.at}${step.jitter_seconds ? ` · 随机延迟 0–${step.jitter_seconds} 秒` : ''}\n`
+      : ''
+  if ('choices' in step) return `${timing}随机发送其中一条\n${step.choices.join('\n')}`
   if (step.type === 'wait')
     return step.max_seconds != null && step.max_seconds > step.seconds
       ? `随机等待 ${step.seconds}–${step.max_seconds} 秒`
       : `等待 ${step.seconds} 秒`
   if (step.type === 'click' && step.packet) return `处理入口「${step.text}」`
-  return `${step.type === 'send' ? '发送' : '点击按钮'}「${step.text}」`
+  return `${timing}${step.type === 'send' ? '发送' : '点击按钮'}「${step.text}」`
 }
 
 export function lines(text: string) {

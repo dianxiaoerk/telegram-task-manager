@@ -499,3 +499,64 @@ test('自动识别在群主关闭验证时可模拟直接领取，不创建私�
   await expect(actions.first()).toContainText('已点击群消息')
   await expect(actions.first()).toContainText('已提交')
 })
+
+test('多时段签到创建、实时预览时间修复、按时段手动执行与时段徽标', async ({ page, isMobile }) => {
+  const { start, dialog, button, tasks } = await workspace(page)
+  await start('群组签到')
+  await dialog.getByLabel('执行时间').fill('10:20')
+  await dialog.getByLabel('签到指令 *').fill('/zao')
+  await button('添加消息').click()
+  await dialog.getByLabel('第 2 条消息 *').fill('下午打卡')
+  await dialog.getByLabel('第 2 条前间隔（秒）', { exact: true }).fill('3600')
+
+  if (isMobile) await dialog.getByRole('tab', { name: '消息预览' }).click()
+  const preview = dialog.locator('.tg-preview-card')
+  await expect(preview.locator('.tg-bubble-time').nth(0)).toContainText('10:20')
+  await expect(preview.locator('.tg-bubble-time').nth(1)).toContainText('11:20')
+  await expect(preview.locator('.tg-bubble-time').nth(1)).not.toContainText('10:20')
+  if (isMobile) await dialog.getByRole('tab', { name: '配置表单' }).click()
+
+  await dialog.getByRole('radio', { name: '指定发送时间' }).check()
+  await expect(dialog.getByLabel('第 2 条发送时间')).toHaveValue('11:20')
+  await dialog.getByLabel('第 2 条发送时间').fill('14:30')
+  await dialog.getByLabel('随机延迟上限（秒）').fill('120')
+
+  if (isMobile) await dialog.getByRole('tab', { name: '消息预览' }).click()
+  await expect(preview).toContainText('指定时间 14:30 · 随机延迟 0–120 秒')
+  await expect(preview.locator('.tg-bubble-time').nth(1)).toContainText('14:30–14:32')
+  await expect(preview.locator('.tg-date-pill')).toContainText('10:20 / 14:30')
+  if (isMobile) await dialog.getByRole('tab', { name: '配置表单' }).click()
+
+  await button('预览任务摘要').click()
+  await dialog.getByLabel('保存后启用').check()
+  await button('保存并启用').click()
+  await expect(dialog).toHaveCount(0)
+  expect(new URL(page.url()).hash).toBe('')
+
+  const [saved] = await tasks()
+  expect(saved.schedule).toEqual({ time: '10:20', timezone: expect.any(String) })
+  expect(saved.steps).toEqual([
+    { type: 'send', text: '/zao' },
+    { type: 'send', text: '下午打卡', at: '14:30', jitter_seconds: 120 },
+  ])
+  await expect(page.locator('.task-detail .task-summary')).toContainText('每天 10:20、14:30')
+
+  await page.locator('.task-detail').getByRole('button', { name: '执行一次' }).click()
+  const confirm = page.getByRole('dialog', { name: '确认本次执行' })
+  await expect(confirm.getByRole('group', { name: '选择执行时段' })).toBeVisible()
+  await confirm.getByRole('radio', { name: /14:30/ }).check()
+  await button('确认执行').click()
+
+  const detail = page.getByRole('dialog', { name: '执行详情' })
+  await expect(detail).toBeVisible()
+  expect(new URL(page.url()).hash).toBe('')
+  expect(page.url()).toContain('/runs')
+  await expect(detail).toContainText('时段 14:30（2/2）')
+  await expect(detail.locator('.action-timeline li')).toHaveCount(1)
+  await expect(detail.locator('.action-timeline')).not.toContainText('指定时间随机延迟')
+
+  await detail.getByRole('button', { name: '关闭弹窗' }).click()
+  await expect(detail).toHaveCount(0)
+  expect(new URL(page.url()).hash).toBe('')
+  await expect(page.locator('.run-table-row').first()).toContainText('时段 14:30（2/2）')
+})

@@ -13,6 +13,8 @@ function fieldKey(key: string) {
   if (packet) return 'packet_' + packet[1]
   const delay = /^steps[.](\d+)[.]delay_(max_)?seconds/.exec(key)
   if (delay) return `step-${delay[1]}-${delay[2] ? 'max' : 'delay'}`
+  const timing = /^steps[.](\d+)[.](at|jitter_seconds)$/.exec(key)
+  if (timing) return `step-${timing[1]}-${timing[2] === 'at' ? 'at' : 'jitter'}`
   const step = /^steps[.](\d+)/.exec(key)
   if (step) return `step-${step[1]}`
   if (key.startsWith('match.')) return key.split('.')[1]
@@ -85,7 +87,7 @@ export function useTaskEditor(
       const next = { ...previous }
       if ('kind' in fields) return {}
       for (const key of Object.keys(fields)) delete next[key]
-      if ('steps' in fields) {
+      if ('steps' in fields || 'time' in fields || 'scheduled' in fields) {
         for (const key of Object.keys(next))
           if (key.startsWith('step-') || key.startsWith('packet_')) delete next[key]
       }

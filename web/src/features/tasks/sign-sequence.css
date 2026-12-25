@@ -199,3 +199,75 @@
     flex: 1 0 auto;
   }
 }
+
+.sign-timing-box {
+  margin-bottom: 6px;
+}
+
+.sign-trigger-fieldset {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.sign-trigger-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sign-trigger-modes label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sign-trigger-modes label:has(:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sign-trigger-modes label:has(:disabled) input {
+  cursor: not-allowed;
+}
+
+.sign-mode-hint {
+  margin: 4px 0 0;
+  font-size: var(--text-xs);
+}
+
+.sign-at-fields .field {
+  min-width: 0;
+}
+
+.sign-at-fields .field > label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-secondary);
+  font-weight: 550;
+}
+
+.sign-at-fields input {
+  width: 100%;
+}
+
+.sign-inline-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--amber);
+}
+
+.sign-overlap-warnings {
+  margin: 8px 0;
+}
+
+.sign-overlap-warning {
+  margin: 4px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-md);
+  background: var(--amber-light);
+  color: var(--amber);
+  font-size: var(--text-xs);
+}

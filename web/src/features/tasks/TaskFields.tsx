@@ -9,6 +9,7 @@ import {
   type ClickDelayInput,
 } from '../../lib/clickDelay'
 import type { TaskKind } from '../../types'
+import type { TaskForm } from '../../lib/taskForm'
 import { Button, Field } from '../../components/ui'
 import type { useTaskEditor } from './useTaskEditor'
 
@@ -192,11 +193,13 @@ export function DelayFields({
     <fieldset className="activity-delay" aria-describedby={`task-step-${index}-delay-preview`}>
       <legend>点击前等待</legend>
       <div className="activity-delay-modes">
-        {([
-          ['immediate', '立即执行'],
-          ['fixed', '固定延迟'],
-          ['random', '随机区间'],
-        ] as const).map(([value, label]) => (
+        {(
+          [
+            ['immediate', '立即执行'],
+            ['fixed', '固定延迟'],
+            ['random', '随机区间'],
+          ] as const
+        ).map(([value, label]) => (
           <label key={value}>
             <input
               type="radio"
@@ -227,7 +230,9 @@ export function DelayFields({
           </Field>
           {random && (
             <>
-              <span className="activity-delay-range" aria-hidden="true">～</span>
+              <span className="activity-delay-range" aria-hidden="true">
+                ～
+              </span>
               <Field
                 label="最长等待（秒）"
                 htmlFor={`task-step-${index}-max`}
@@ -310,6 +315,68 @@ export function MatchFields({ form, update, errors }: EditorFields) {
   )
 }
 
+export function canEditStepAt(form: TaskForm, index: number) {
+  const step = form.steps[index]
+  return (
+    form.kind === 'sign' &&
+    form.scheduled &&
+    (step?.type === 'send' || step?.type === 'random-send') &&
+    index > 0 &&
+    form.steps[index - 1]?.type !== 'wait'
+  )
+}
+
+function StepAtInputs({
+  form,
+  update,
+  errors,
+  index,
+}: Pick<EditorFields, 'form' | 'update' | 'errors'> & { index: number }) {
+  const step = form.steps[index]
+  if (!canEditStepAt(form, index)) return null
+  const patch = (changes: Partial<typeof step>) =>
+    update(
+      'steps',
+      form.steps.map((item, at) => (at === index ? { ...item, ...changes } : item)),
+    )
+  return (
+    <div className="step-at-inputs">
+      <Field
+        label="指定发送时间（可选）"
+        htmlFor={`task-step-${index}-at`}
+        error={errors[`step-${index}-at`]}
+        hint={step.at === undefined ? '留空则按前序间隔等待' : '设置后本步骤开启独立时段'}
+      >
+        <input
+          type="time"
+          value={step.at ?? ''}
+          onChange={(event) => {
+            const value = event.target.value
+            patch(value ? { at: value } : { at: undefined, jitter: undefined })
+          }}
+        />
+      </Field>
+      {step.at !== undefined && (
+        <Field
+          label="随机延迟上限（秒）"
+          htmlFor={`task-step-${index}-jitter`}
+          error={errors[`step-${index}-jitter`]}
+        >
+          <input
+            type="number"
+            min={0}
+            max={3600}
+            step="any"
+            placeholder="留空准点"
+            value={step.jitter ?? ''}
+            onChange={(event) => patch({ jitter: event.target.value })}
+          />
+        </Field>
+      )}
+    </div>
+  )
+}
+
 export function StepFields({ form, update, errors }: EditorFields) {
   const move = (index: number, direction: number) => {
     const steps = [...form.steps]
@@ -356,6 +423,8 @@ export function StepFields({ form, update, errors }: EditorFields) {
                             delayMode: undefined,
                             delay: undefined,
                             delayMax: undefined,
+                            at: undefined,
+                            jitter: undefined,
                           }
                         : item,
                     ),
@@ -419,6 +488,7 @@ export function StepFields({ form, update, errors }: EditorFields) {
                   />
                 )}
               </Field>
+              <StepAtInputs form={form} update={update} errors={errors} index={index} />
               {step.type === 'wait' && (
                 <Field label="随机上限（秒）" htmlFor={`task-max-${index}`}>
                   <input

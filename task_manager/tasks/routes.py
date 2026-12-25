@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import secrets
 import time
+from zoneinfo import ZoneInfo
 
 from aiohttp import web
 
@@ -13,7 +14,8 @@ from ..packets.arithmetic import choose_arithmetic_option, numeric_reply
 from ..runs.views import run_view, run_views
 from .configuration import create_task, update_task
 from .message_links import parse_message_link
-from .views import task_view, task_views
+from .schedule import default_wave_index, task_waves, today_wave_keys
+from .views import default_wave_for, task_view, task_views, wave_previews
 
 
 async def tasks(request):
@@ -64,20 +66,45 @@ async def preview(request):
     token = secrets.token_urlsafe(32)
     rt.previews[token] = dict(owner=request[SESSION]['id'], task_id=task['id'], revision=task['revision'],
                               account_id=account['id'], account_revision=account['revision'],
-                              generation=rt.gateway.generation(account['id']), expires=now + 300, run_id=None)
+                              generation=rt.gateway.generation(account['id']), expires=now + 300, run_id=None,
+                              wave_index=None)
     warnings = ['执行将使用已保存的动作配置。']
     if rt.settings.mode == 'demo':
         warnings = ['演示环境：只调用虚拟客户端，不发送真实 Telegram 消息。']
-    if task.get('schedule'):
+    extra = {}
+    waves = task_waves(task) if task.get('schedule') else []
+    if len(waves) > 1:
+        now_utc = datetime.now(timezone.utc)
+        day = now_utc.astimezone(ZoneInfo(task['schedule']['timezone'])).date()
+        reserved = rt.store.reserved_sign_keys(today_wave_keys(task, now_utc))
+        extra = {
+            'waves': wave_previews(task, reserved, day),
+            'default_wave_index': default_wave_index(task, reserved, now_utc),
+        }
+        warnings.append('多时段任务按所选时段单独执行；所选时段当日与定时共用一次预留，其余时段不受影响。手动执行将跳过该时段的定时随机延迟。')
+    elif task.get('schedule'):
         warnings.append('有每日计划的任务，当天手动与定时共用一次执行预留，不会重复发送。')
     expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
-    return web.json_response(dict(token=token, expires_at=expires, task=task_view(rt, task), warnings=warnings))
+    return web.json_response(dict(token=token, expires_at=expires, task=task_view(rt, task), warnings=warnings, **extra))
+
+
+def _requested_wave(data, task):
+    waves = task_waves(task) if task.get('schedule') else []
+    value = data.get('wave_index')
+    if value is None:
+        if len(waves) > 1:
+            return None
+        return 0 if waves else None
+    if type(value) is not int or value < 0 or (waves and value >= len(waves)) or (not waves and value != 0):
+        raise DomainError('invalid_wave', '指定的执行时段不在当前任务配置中', 422,
+                          {'wave_index': '执行时段超出范围'})
+    return value
 
 
 async def run_task(request):
     rt = request.app[RUNTIME]
     data = await body(request)
-    exact(data, {'revision', 'token'})
+    exact(data, {'revision', 'token', 'wave_index'})
     token = data.get('token')
     if not isinstance(token, str):
         raise DomainError('confirmation_required', '请先预览并确认执行', 422)
@@ -86,17 +113,24 @@ async def run_task(request):
         raise DomainError('confirmation_expired', '确认已失效，请重新预览', 409)
     if record['task_id'] != request.match_info['id'] or revision(data) != record['revision']:
         raise DomainError('confirmation_mismatch', '确认不属于当前任务版本', 409)
+    task = rt.store.get_task(record['task_id'])
+    requested_wave = _requested_wave(data, task)
+    if requested_wave is None and task.get('schedule'):
+        requested_wave = default_wave_for(rt, task)
+    if record.get('wave_index') is not None and record['wave_index'] != requested_wave:
+        raise DomainError('confirmation_mismatch', '确认的执行时段与首次提交不一致，请重新预览', 409)
+    record['wave_index'] = requested_wave
     if record['run_id']:
         run = rt.store.get_run(record['run_id'])
     else:
-        task = rt.store.get_task(record['task_id'])
         if task['revision'] != record['revision']:
             raise DomainError('revision_conflict', '任务已更新，请刷新后重新确认', 409)
         account = rt.store.get_account(record['account_id'])
         if (account['revision'] != record['account_revision'] or not account['enabled']
                 or rt.gateway.generation(account['id']) != record['generation']):
             raise DomainError('confirmation_expired', '账号设置或连接已变化，请重新预览', 409)
-        run = await rt.engine.enqueue(record['task_id'], record['revision'], 'manual:' + token, 'manual')
+        run = await rt.engine.enqueue(record['task_id'], record['revision'], 'manual:' + token, 'manual',
+                                      wave_index=requested_wave)
         record['run_id'] = run['id']
     view, = run_views(rt.store, [run])
     return web.json_response({'run': view})

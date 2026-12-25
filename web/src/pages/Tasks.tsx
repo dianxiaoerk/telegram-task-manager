@@ -15,6 +15,7 @@ import {
 import { useWorkbench } from '../context'
 import { endpointId, isRevisionConflict, request } from '../lib/api'
 import { activityLabel, dateTime, kindLabel, timeOnly, timezoneLabel } from '../lib/format'
+import { scheduleTimesLabel, waveTimesFromSteps } from '../lib/signTiming'
 import { clickDelayLabel } from '../lib/clickDelay'
 import { navigate, navigateTo, useMutation, useResource, useRoute } from '../lib/hooks'
 import type { Items, Run, Task } from '../types'
@@ -294,7 +295,9 @@ export function TasksPage() {
                   ) : undefined
                 }
               >
-                {tasks.length ? '试试其他关键词，或清除筛选条件。' : '点击右上角「新建任务」开始配置。'}
+                {tasks.length
+                  ? '试试其他关键词，或清除筛选条件。'
+                  : '点击右上角「新建任务」开始配置。'}
               </Empty>
             ) : (
               <>
@@ -341,7 +344,15 @@ export function TasksPage() {
                                 {' '}
                                 ·{' '}
                                 {task.schedule
-                                  ? task.schedule.time
+                                  ? task.steps.some((s) => s.type === 'send' && s.at !== undefined)
+                                    ? waveTimesFromSteps(
+                                        task.schedule.time,
+                                        task.steps.map((s) => ({
+                                          type: s.type,
+                                          at: s.type === 'send' ? s.at : undefined,
+                                        })),
+                                      ).join('、')
+                                    : task.schedule.time
                                   : task.kind === 'sign'
                                     ? '手动执行'
                                     : delay || '事件触发'}
@@ -355,7 +366,7 @@ export function TasksPage() {
                           <span className="task-row-schedule">
                             <strong>
                               {task.schedule
-                                ? '每天 ' + task.schedule.time
+                                ? scheduleTimesLabel(task.schedule, task.steps)
                                 : task.kind === 'sign'
                                   ? '手动执行'
                                   : '消息触发'}
@@ -697,7 +708,9 @@ function TaskDetail({
           </p>
           <p>
             <span>下次计划</span>
-            <time className="tabular">{task.next_run_at ? dateTime(task.next_run_at) : '暂无计划'}</time>
+            <time className="tabular">
+              {task.next_run_at ? dateTime(task.next_run_at) : '暂无计划'}
+            </time>
           </p>
           <div className="detail-bottom-actions">
             <Button variant="ghost" icon={Copy} onClick={onDuplicate}>

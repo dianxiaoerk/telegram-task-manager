@@ -20,11 +20,16 @@ describe('任务配置三方合并', () => {
     const merged = mergeTaskForms(base, local, latest)
 
     expect(merged.conflicts).toEqual(['任务名称', '目标对话'])
-    expect(activeTaskConflicts(merged.conflicts, latest, { ...merged.form, name: latest.name }))
-      .toEqual(['目标对话'])
-    expect(activeTaskConflicts(merged.conflicts, latest, {
-      ...merged.form, name: latest.name, target: latest.target,
-    })).toEqual([])
+    expect(
+      activeTaskConflicts(merged.conflicts, latest, { ...merged.form, name: latest.name }),
+    ).toEqual(['目标对话'])
+    expect(
+      activeTaskConflicts(merged.conflicts, latest, {
+        ...merged.form,
+        name: latest.name,
+        target: latest.target,
+      }),
+    ).toEqual([])
   })
 
   it('忽略步骤的临时 ID 和修剪后相同的值，双方改成相同内容时无需覆盖', () => {
@@ -101,5 +106,47 @@ describe('任务配置三方合并', () => {
     expect(conflicts).toContain('任务类型')
     expect(conflicts).toContain('每日计划')
     expect(toDraft(form)).toMatchObject({ kind: 'monitor', steps: [{ text: '/remote' }] })
+  })
+})
+
+describe('指定发送时间的三方合并与差异比较', () => {
+  it('远端只改名称时保留本地新增的 at 与 jitter_seconds，taskPatch 仅提交 steps', () => {
+    const base = { ...sign(), scheduled: true, time: '10:20' }
+    const local: TaskForm = {
+      ...base,
+      steps: [base.steps[0], { id: 'b', type: 'send', value: '午安', at: '14:30', jitter: '90' }],
+    }
+    const latest = { ...base, name: '远端改名' }
+    const { form, conflicts } = mergeTaskForms(base, local, latest)
+    expect(conflicts).toEqual([])
+    expect(form.name).toBe('远端改名')
+    expect(toDraft(form).steps).toEqual([
+      { type: 'send', text: '/sign' },
+      { type: 'send', text: '午安', at: '14:30', jitter_seconds: 90 },
+    ])
+    expect(taskPatch(latest, toDraft(form))).toEqual({
+      steps: toDraft(form).steps,
+    })
+  })
+
+  it('双方对同一时段设置不同 at 或 jitter 时提示步骤冲突', () => {
+    const base = {
+      ...sign(),
+      scheduled: true,
+      steps: [
+        { id: 'a', type: 'send' as const, value: '/sign' },
+        { id: 'b', type: 'send' as const, value: '午', at: '14:30' },
+      ],
+    }
+    const local = {
+      ...base,
+      steps: [base.steps[0], { ...base.steps[1], at: '14:40' }],
+    }
+    const latest = {
+      ...base,
+      steps: [base.steps[0], { ...base.steps[1], at: '14:50', jitter: '30' }],
+    }
+    const { conflicts } = mergeTaskForms(base, local, latest)
+    expect(conflicts).toContain('执行步骤')
   })
 })
