@@ -30,6 +30,7 @@ class Settings:
     ai_vision: bool = False
     control_bot_token: str = field(default='', repr=False)
     control_bot_admin_id: int = 0
+    bridge_token: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, *, demo=False, data_dir=None, host=None, port=None):
@@ -57,9 +58,10 @@ class Settings:
                 raise ValueError('正式模式需有效的 TGM_API_ID 与 TGM_API_HASH')
         if not username or len(username) > 80:
             raise ValueError('管理员用户名无效')
-        bot_token = os.environ.get('TGM_CONTROL_BOT_TOKEN', '').strip() if not demo else ''
-        bot_admin = os.environ.get('TGM_CONTROL_BOT_ADMIN_ID', '').strip() if not demo else ''
-        if bot_token or bot_admin:
+        bot_enabled = not demo and os.getenv('TGM_CONTROL_BOT_ENABLED', 'true').strip().lower() in {'true', '1', 'yes', 'on'}
+        bot_token = os.getenv('TGM_CONTROL_BOT_TOKEN', '').strip() if bot_enabled else ''
+        bot_admin = os.environ.get('TGM_CONTROL_BOT_ADMIN_ID', '').strip() if bot_token else ''
+        if bot_token:
             if (not re.fullmatch(r'[1-9][0-9]{0,15}:[A-Za-z0-9_-]{20,128}', bot_token)
                     or not re.fullmatch(r'[1-9][0-9]{0,15}', bot_admin)):
                 raise ValueError('管理 Bot 需要合法的令牌和管理员 Telegram 数字 ID')
@@ -70,6 +72,7 @@ class Settings:
                    ai_key=os.environ.get('TGM_AI_KEY', '').strip() if not demo else '',
                    ai_timeout=int(os.environ.get('TGM_AI_TIMEOUT', '15')) if not demo else 15,
                    ai_vision=not demo and os.environ.get('TGM_AI_VISION', '').lower() == 'true',
+                   bridge_token=os.getenv('TGM_BRIDGE_TOKEN', '').strip(),
                    control_bot_token=bot_token, control_bot_admin_id=int(bot_admin or 0),
                    host=host or os.environ.get('TGM_HOST', '127.0.0.1'),
                    port=port if port is not None else int(os.environ.get('TGM_PORT', '20225')),

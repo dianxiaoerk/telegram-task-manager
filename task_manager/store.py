@@ -460,6 +460,14 @@ class Store:
             ).fetchall()
             return {row['task_id']: self._run_row(row) for row in rows}
 
+    def bridge_runs(self, limit, offset):
+        with self._transaction() as conn:
+            total = conn.execute('SELECT COUNT(*) FROM runs').fetchone()[0]
+            rows = conn.execute(
+                """SELECT id, task_name, status, created_at, finished_at FROM runs
+                   ORDER BY sequence DESC LIMIT ? OFFSET ?""", (limit, offset))
+            return total, [dict(row) for row in rows]
+
     def list_runs(self, task_id=None, status=None, limit=50, before=None) -> list[dict]:
         limit = _integer(limit, 'limit', 1)
         if limit > 100:

@@ -13,7 +13,7 @@ from telethon.tl.types import BotCommandScopeDefault, ReplyInlineMarkup, ReplyKe
 
 from task_manager.config import Settings
 from task_manager.control_bot import (
-    ADD_KEY, CONSOLE_KEY, RUNS_KEY, SETTINGS_KEY, TASKS_KEY, ControlBot,
+    CONSOLE_KEY, RUNS_KEY, SETTINGS_KEY, TASKS_KEY, ControlBot,
 )
 from task_manager.gateway import FakeGateway
 from task_manager.runtime import Runtime
@@ -69,7 +69,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(markup, ReplyKeyboardMarkup)
         self.assertTrue(markup.resize)
         labels = [[b.text for b in row.buttons] for row in markup.rows]
-        self.assertEqual(labels, [[TASKS_KEY, RUNS_KEY], [ADD_KEY, CONSOLE_KEY]])
+        self.assertEqual(labels, [[TASKS_KEY, RUNS_KEY], [CONSOLE_KEY]])
         self.assertEqual(len(markup.rows), 2)
 
     def assert_inline_menu(self, buttons):
@@ -230,7 +230,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.runtime.store.get_task(self.task['id'])['enabled'])
         self.assertEqual(self.gateway.calls, [])
 
-    # -------------------- command reset & 4-key keyboard --------------------
+    # -------------------- command reset & 3-key keyboard --------------------
 
     async def test_runs_only_after_verifying_the_expected_bot(self):
         client = self.fake_client()
@@ -305,7 +305,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(task, return_exceptions=True)
         self.assertFalse(self.bot.online)
 
-    async def test_menu_keyboard_is_4_keys_without_settings_and_never_mixes_inline(self):
+    async def test_menu_keyboard_is_3_keys_without_settings_and_never_mixes_inline(self):
         for trigger in ('/start', '/settings', '设置', '⚙️', SETTINGS_KEY):
             event = self.event(raw_text=trigger)
             await self.bot.on_message(event)
@@ -437,76 +437,16 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('999', joined)
             self.assertNotIn('100123456789', joined)
             self.assertNotIn(str(self.bot.settings.control_bot_admin_id), joined)
-        self.assertFalse(self.bot.creator.is_active())
-
-    # -------------------- wizard priorities & 31dfc9d compatibility --------------------
-
-    async def test_primary_keys_and_cancel_interrupt_wizard(self):
-        for key in (TASKS_KEY, RUNS_KEY, CONSOLE_KEY, ADD_KEY, SETTINGS_KEY):
-            start_ev = self.event(raw_text=ADD_KEY)
-            await self.bot.on_message(start_ev)
-            self.assertTrue(self.bot.creator.is_active())
-            switch = self.event(raw_text=key)
-            await self.bot.on_message(switch)
-            if key == ADD_KEY:
-                self.assertTrue(self.bot.creator.is_active())
-            else:
-                self.assertFalse(self.bot.creator.is_active())
-
-        self.bot.creator.cancel()
-        start_ev = self.event(raw_text=ADD_KEY)
-        await self.bot.on_message(start_ev)
-        cancel_ev = self.event(raw_text='/cancel')
-        await self.bot.on_message(cancel_ev)
-        self.assertFalse(self.bot.creator.is_active())
-        self.assertIn('已取消', cancel_ev.respond.await_args.args[0])
-        self.assert_reply_keyboard(cancel_ev.respond.await_args.kwargs['buttons'])
-
-    async def test_wizard_target_consumes_tme_link_and_after_cancel_preview_works(self):
-        self.bot.settings = replace_mode(self.bot.settings, 'live')
-        await self.bot.on_message(self.event(raw_text=ADD_KEY))
-        session = self.bot.creator.session
-        self.assertEqual(session.step, 'kind')
-        cb_ev = self.event(self._kind_cb(session, 'sign').encode(), message_id=session.message_id)
-        await self.bot.on_callback(cb_ev)
-        self.assertEqual(self.bot.creator.active_step(), 'target')
-
-        with patch.object(self.bot.creator, '_resolve_if_live', new=AsyncMock(return_value='-100123')):
-            link_ev = self.event(raw_text='https://t.me/c/123/81')
-            with patch.object(self.bot, 'packet_message', new=AsyncMock()) as packet_mock:
-                await self.bot.on_message(link_ev)
-                packet_mock.assert_not_awaited()
-        self.assertNotEqual(self.bot.creator.active_step(), 'target')
-        self.assertEqual(link_ev.respond.await_args.kwargs['buttons'][0][0].text, '💬 发送固定内容/指令')
-
-        cancel_ev = self.event(raw_text='/cancel')
-        await self.bot.on_message(cancel_ev)
-        self.assertFalse(self.bot.creator.is_active())
-        with patch.object(self.bot, 'packet_message', new=AsyncMock()) as packet_mock:
-            after = self.event(raw_text='https://t.me/c/123/81')
-            await self.bot.on_message(after)
-            packet_mock.assert_awaited_once()
-
-    async def test_sign_content_step_accepts_slash_command_without_leaving_wizard(self):
-        await self.bot.on_message(self.event(raw_text=ADD_KEY))
-        session = self.bot.creator.session
-        outcome = await self.bot.creator.handle_callback(
-            self.event(message_id=session.message_id), self._kind_cb(session, 'sign'))
-        self.assertEqual(outcome.kind, 'inline')
-        session.values['sign_mode'] = 'send'
-        self.bot.creator._touch(session, 'sign_content')
-        await self.bot.on_message(self.event(raw_text='/start'))
-        self.assertTrue(self.bot.creator.is_active())
-        self.assertEqual(self.bot.creator.session.values.get('sign_text'), '/start')
-        self.assertEqual(self.bot.creator.active_step(), 'schedule')
-
-    def _kind_cb(self, session, preset):
-        buttons = self.bot.creator._render(session).buttons
-        for row in buttons:
-            for btn in row:
-                if btn.data.decode().endswith(f':k:{preset}'):
-                    return btn.data.decode()
-        raise AssertionError('preset button not found')
+    async def test_old_creation_entry_redirects_and_callbacks_are_retired(self):
+        event = self.event(raw_text='➕ 添加任务')
+        await self.bot.on_message(event)
+        self.assertIn('网页控制台', event.respond.await_args.args[0])
+        self.assert_reply_keyboard(event.respond.await_args.kwargs['buttons'])
+        callback = self.event(data=b'v3:new:abcdefgh:abcdefgh:k:sign')
+        await self.bot.on_callback(callback)
+        callback.answer.assert_awaited_once()
+        callback.edit.assert_not_awaited()
+        self.assertEqual(len(self.runtime.store.list_tasks()), 1)
 
     async def test_legacy_inline_details_label_red_packet_and_giveaway(self):
         pkt = self.runtime.store.create_task({

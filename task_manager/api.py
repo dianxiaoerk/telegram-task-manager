@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from aiohttp import web
 
+from . import bridge
 from .accounts import routes as accounts
 from .auth import COOKIE
 from .build import COMMIT
@@ -42,7 +43,9 @@ async def boundaries(request, handler):
             if request.method not in ('GET', 'HEAD', 'OPTIONS'):
                 rt.auth.check_origin(request)
             public = path in ('/api/health', '/api/session', '/api/auth/login', '/api/auth/demo')
-            if not public:
+            if handler is bridge.read:
+                bridge.authorize(request, rt.settings.bridge_token)
+            elif not public:
                 session = rt.auth.require(request)
                 request[SESSION] = session
                 if request.method not in ('GET', 'HEAD', 'OPTIONS'):
@@ -192,7 +195,7 @@ def create_app(settings, gateway=None):
         web.get('/api/session', session), web.post('/api/auth/login', login),
         web.post('/api/auth/demo', demo_login), web.post('/api/auth/logout', logout),
         web.get('/api/health', health), web.get('/api/overview', overview),
-        *accounts.routes, *tasks.routes, *runs.routes,
+        *bridge.routes, *accounts.routes, *tasks.routes, *runs.routes,
         web.get('/api/settings', settings_view),
         web.post('/api/ai/test', test_ai),
         web.get('/{path:.*}', static),

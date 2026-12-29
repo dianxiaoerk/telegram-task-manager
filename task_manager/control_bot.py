@@ -9,9 +9,6 @@ import re
 import secrets
 import time
 
-from .bot_creator import (
-    CANCEL_WORDS, SLASH_MENU_COMMANDS, BotTaskCreator,
-)
 from .execution.events import event_key
 from .models import DomainError, task_activity
 from .tasks.configuration import update_task
@@ -25,11 +22,9 @@ log = logging.getLogger(__name__)
 PAGE_SIZE = 6
 TASKS_KEY = '📋 任务列表'
 RUNS_KEY = '🕓 最近运行'
-ADD_KEY = '➕ 添加任务'
 CONSOLE_KEY = '🌐 网页控制台'
-SETTINGS_KEY = '⚙️ 设置'  # Historical compatibility only; not on the 4-key keyboard.
+SETTINGS_KEY = '⚙️ 设置'  # Historical compatibility only; not on the 3-key keyboard.
 MENU_COMMANDS = {'/start', '/settings', '设置', '⚙️', SETTINGS_KEY}
-PRIMARY_KEYS = {TASKS_KEY, RUNS_KEY, ADD_KEY, CONSOLE_KEY, SETTINGS_KEY}
 CONSOLE_PATH = '/tasks'
 STATUSES = {
     'queued': '排队中', 'running': '执行中', 'submitted': '已提交',
@@ -70,7 +65,6 @@ class ControlBot:
         self.online = False
         self.confirmations: dict[str, Confirmation] = {}
         self._keyboard_synced = False
-        self.creator = BotTaskCreator(runtime, keyboard=self.menu_keyboard)
 
     def authorized(self, event):
         owner = self.settings.control_bot_admin_id
@@ -107,7 +101,6 @@ class ControlBot:
             finally:
                 self.online = False
                 self.confirmations.clear()
-                self.creator.cancel()
                 self._keyboard_synced = False
                 if client is not None:
                     try:
@@ -144,7 +137,7 @@ class ControlBot:
 
         return [
             [Button.text(TASKS_KEY, resize=True), Button.text(RUNS_KEY, resize=True)],
-            [Button.text(ADD_KEY, resize=True), Button.text(CONSOLE_KEY, resize=True)],
+            [Button.text(CONSOLE_KEY, resize=True)],
         ]
 
     def console_url(self):
@@ -351,51 +344,18 @@ class ControlBot:
             return
         raw_text = event.raw_text or ''
         command = raw_text.strip()
-        lower = command.lower()
         forward = getattr(event, 'fwd_from', None)
         try:
-            # P1: explicit cancel while a wizard session exists (active or expired).
-            if self.creator.session is not None and lower in CANCEL_WORDS:
-                self.creator.cancel()
-                await self._send_with_keyboard(event, '已取消新建，未创建任务。')
+            if command == '➕ 添加任务':
+                await self._send_with_keyboard(event, '请在网页控制台添加或编辑任务。\n' + self.console_reply())
                 return
-            # P2: primary reply keyboard buttons always switch out of the wizard.
-            if command in PRIMARY_KEYS:
-                if self.creator.cancel():
-                    log.info('V3 wizard interrupted by primary keyboard')
-                if command == ADD_KEY:
-                    outcome = await self.creator.start(event, console_url=self.console_url())
-                    if outcome.kind == 'keyboard':
-                        await self._send_with_keyboard(event, outcome.text)
-                    else:
-                        await self._ensure_keyboard_synced(event)
-                        sent = await event.respond(outcome.text, buttons=outcome.buttons, parse_mode=None, link_preview=False)
-                        self.creator.bind_message(getattr(sent, 'id', None))
-                    return
-                if command == TASKS_KEY:
-                    await self._ensure_keyboard_synced(event)
-                    text, buttons = self.task_list(0)
-                elif command == RUNS_KEY:
-                    await self._ensure_keyboard_synced(event)
-                    text, buttons = self.recent_runs()
-                elif command == CONSOLE_KEY:
-                    await self._send_with_keyboard(event, self.console_reply())
-                    return
-                else:  # SETTINGS_KEY
-                    await self._send_with_keyboard(event, '底部小键盘已同步为 V3 新版菜单。')
-                    text, buttons = (
-                        'Telegram Task Manager V3\n\n领取红包或参与抽奖时，可发送原消息链接或转发原消息。',
-                        self.menu(),
-                    )
-                await event.respond(text, buttons=buttons, parse_mode=None, link_preview=False)
+            if command == CONSOLE_KEY:
+                await self._send_with_keyboard(event, self.console_reply())
                 return
-            # P3: legacy slash/text commands, except when entering sign or reply content.
-            if command in SLASH_MENU_COMMANDS and self.creator.raw_step() not in {'sign_content', 'reply_text'}:
-                if self.creator.cancel():
-                    log.info('V3 wizard interrupted by command')
-                if command in {'/tasks', '/runs'}:
+            if command in MENU_COMMANDS or command in {TASKS_KEY, RUNS_KEY, '/tasks', '/runs'}:
+                if command in {TASKS_KEY, RUNS_KEY, '/tasks', '/runs'}:
                     await self._ensure_keyboard_synced(event)
-                    text, buttons = self.task_list(0) if command == '/tasks' else self.recent_runs()
+                    text, buttons = self.task_list(0) if command in {TASKS_KEY, '/tasks'} else self.recent_runs()
                 else:
                     await self._send_with_keyboard(event, '底部小键盘已同步为 V3 新版菜单。')
                     text, buttons = (
@@ -404,17 +364,6 @@ class ControlBot:
                     )
                 await event.respond(text, buttons=buttons, parse_mode=None, link_preview=False)
                 return
-            # P4: expired session still attached to non-exempt input.
-            if self.creator.has_expired_session():
-                self.creator.cancel()
-                await self._send_with_keyboard(
-                    event, '新建任务向导已过期，未创建任务；请点击「➕ 添加任务」重新开始。')
-                return
-            # P5: active wizard consumes input.
-            if self.creator.session is not None:
-                if await self.creator.handle_message(event, raw_text, forward):
-                    return
-            # P6: activity link preview.
             if forward is not None or re.match(r'^(?:https?://)?t\.me/', command, re.I):
                 try:
                     await self.packet_message(event, forward, command)
@@ -424,7 +373,6 @@ class ControlBot:
                     log.warning('V3 packet preview failed: %s', type(error).__name__)
                     await event.respond('暂时无法核对原消息，请稍后重试。', parse_mode=None, link_preview=False)
                 return
-            # P7: unknown text fallback.
             log.info('V3 bot unknown text from admin (length=%d)', len(command))
             await self._send_with_keyboard(
                 event,
@@ -447,19 +395,6 @@ class ControlBot:
             await self._answer_callback(event, *args, **kwargs)
 
         try:
-            if data.startswith('v3:new:'):
-                outcome = await self.creator.handle_callback(event, data)
-                await answer(*((outcome.alert,) if outcome.alert else ()))
-                if outcome.kind == 'keyboard':
-                    await self._ensure_keyboard_synced(event)
-                    await event.edit(outcome.text, buttons=None, parse_mode=None, link_preview=False)
-                    return
-                if outcome.created_task is not None:
-                    text, buttons = self.task_details(outcome.created_task)
-                else:
-                    text, buttons = outcome.text, outcome.buttons
-                await event.edit(text, buttons=buttons, parse_mode=None, link_preview=False)
-                return
             if data == 'v3:runs':
                 text, buttons = self.recent_runs()
             elif match := re.fullmatch(r'v3:tasks:([0-9]{1,6})', data):
