@@ -1,9 +1,11 @@
 """Scheduled sign waves: validation, restart-safe execution and idempotency."""
 import asyncio
+from contextlib import ExitStack, contextmanager
 import json
 import unittest
 from datetime import date, datetime, timezone
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from task_manager.engine import Engine
 from task_manager.models import DomainError, validate_task
@@ -180,6 +182,9 @@ class WaveScheduleTests(unittest.TestCase):
 
 
 class WaveEngineTests(EngineCase):
+    BUSINESS_DAY = date(2026, 12, 26)
+    ZONE = ZoneInfo('Asia/Shanghai')
+
     def local_task(self, times, *, extra=None):
         steps = [{'type': 'send', 'text': f'msg-{clock}'} for clock in times]
         for index in range(1, len(steps)):
@@ -190,43 +195,69 @@ class WaveEngineTests(EngineCase):
         return self.task(schedule={'time': times[0], 'timezone': 'Asia/Shanghai'}, steps=steps)
 
     def at_utc(self, hour, minute=0, second=0):
-        return datetime(2026, 12, 26, hour, minute, second, tzinfo=timezone.utc)
+        day = self.BUSINESS_DAY
+        return datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=timezone.utc)
+
+    @contextmanager
+    def wave_clock(self, hour, minute=0):
+        """Pin model/store timestamps and engine clock to BUSINESS_DAY local time."""
+        start_local = datetime.combine(self.BUSINESS_DAY, datetime.min.time(), tzinfo=self.ZONE)
+        start_utc = start_local.replace(hour=hour, minute=minute).astimezone(timezone.utc)
+        real_now = datetime.now
+        offset = start_utc - real_now(timezone.utc)
+
+        class ShiftedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                current = real_now(timezone.utc) + offset
+                return current.astimezone(tz) if tz is not None else current.replace(tzinfo=None)
+
+        with ExitStack() as stack:
+            stack.enter_context(patch('task_manager.models.datetime', ShiftedDatetime))
+            stack.enter_context(patch('task_manager.engine.datetime', ShiftedDatetime))
+            yield
+
+    def assert_created_before(self, task, hour, minute=0):
+        updated_at = datetime.fromisoformat(self.store.get_task(task['id'])['updated_at'])
+        self.assertLess(updated_at, self.at_utc(hour, minute))
 
     async def test_restart_between_waves_and_duplicate_tick_never_resend(self):
-        task = self.local_task(['10:20', '14:30', '22:00'])
-        # Local 10:20 is UTC 02:20.
-        await self.engine.tick(self.at_utc(2, 20, 1))
-        runs = self.store.list_runs(task_id=task['id'])
-        self.assertEqual(len(runs), 1)
-        done0 = await self.settle(runs[0]['id'])
-        self.assertEqual(done0['status'], 'submitted')
-        self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-10:20'])
-        self.assertEqual(done0['reason'], '10:20 时段动作已提交，等待可关联回执')
+        with self.wave_clock(10, 0):
+            task = self.local_task(['10:20', '14:30', '22:00'])
+            self.assert_created_before(task, 2, 20)
+            # Local 10:20 is UTC 02:20.
+            await self.engine.tick(self.at_utc(2, 20, 1))
+            runs = self.store.list_runs(task_id=task['id'])
+            self.assertEqual(len(runs), 1)
+            done0 = await self.settle(runs[0]['id'])
+            self.assertEqual(done0['status'], 'submitted')
+            self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-10:20'])
+            self.assertEqual(done0['reason'], '10:20 时段动作已提交，等待可关联回执')
 
-        # Simulate service restart (close Engine + queue, rebuild on same SQLite store).
-        await self.engine.close()
-        self.engine = Engine(self.store, self.gateway)
-        await self.engine.start()
-        await self.engine.tick(self.at_utc(12, 0))
-        self.assertEqual(len(self.store.list_runs(task_id=task['id'])), 1)
+            # Simulate service restart (close Engine + queue, rebuild on same SQLite store).
+            await self.engine.close()
+            self.engine = Engine(self.store, self.gateway)
+            await self.engine.start()
+            await self.engine.tick(self.at_utc(12, 0))
+            self.assertEqual(len(self.store.list_runs(task_id=task['id'])), 1)
 
-        await self.engine.tick(self.at_utc(6, 30, 1))
-        runs = self.store.list_runs(task_id=task['id'])
-        self.assertEqual(len(runs), 2)
-        wave1 = next(r for r in runs if r['dedup_key'].endswith(':at:14:30'))
-        done = await self.settle(wave1['id'])
-        self.assertEqual(done['status'], 'submitted')
-        self.assertEqual(done['reason'], '14:30 时段动作已提交，等待可关联回执')
-        self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-10:20', 'msg-14:30'])
+            await self.engine.tick(self.at_utc(6, 30, 1))
+            runs = self.store.list_runs(task_id=task['id'])
+            self.assertEqual(len(runs), 2)
+            wave1 = next(r for r in runs if r['dedup_key'].endswith(':at:14:30'))
+            done = await self.settle(wave1['id'])
+            self.assertEqual(done['status'], 'submitted')
+            self.assertEqual(done['reason'], '14:30 时段动作已提交，等待可关联回执')
+            self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-10:20', 'msg-14:30'])
 
-        # Repeated ticks within the same minute (or after a restart inside 14:30) do not duplicate.
-        await self.engine.tick(self.at_utc(6, 30, 30))
-        await self.engine.close()
-        self.engine = Engine(self.store, self.gateway)
-        await self.engine.start()
-        await self.engine.tick(self.at_utc(6, 30, 50))
-        self.assertEqual(len(self.store.list_runs(task_id=task['id'])), 2)
-        self.assertEqual(len(self.gateway.calls), 2)
+            # Repeated ticks within the same minute (or after a restart inside 14:30) do not duplicate.
+            await self.engine.tick(self.at_utc(6, 30, 30))
+            await self.engine.close()
+            self.engine = Engine(self.store, self.gateway)
+            await self.engine.start()
+            await self.engine.tick(self.at_utc(6, 30, 50))
+            self.assertEqual(len(self.store.list_runs(task_id=task['id'])), 2)
+            self.assertEqual(len(self.gateway.calls), 2)
 
     async def test_queued_wave_is_recovered_and_only_runs_its_own_slice(self):
         task = self.local_task(['10:20', '14:30', '22:00'])
@@ -257,21 +288,24 @@ class WaveEngineTests(EngineCase):
         self.assertEqual(self.store.list_actions(run['id'])[0]['status'], 'cancelled')
 
     async def test_crash_mid_wave_is_unknown_not_replayed_and_later_wave_still_fires(self):
-        task = self.local_task(['10:20', '14:30', '22:00'])
-        key = f"sign:{task['id']}:2026-12-26:at:14:30"
-        run, _ = self.store.reserve_run(task['id'], task['revision'], key, 'schedule')
-        self.store.set_run_status(run['id'], 'running')
-        self.store.begin_action(run['id'], 0, 'wait', reason='指定时间随机延迟')
-        await self.engine.close()
-        self.engine = Engine(self.store, self.gateway)
-        await self.engine.start()
-        self.assertEqual(self.store.get_run(run['id'])['status'], 'unknown')
-        await self.engine.tick(self.at_utc(14, 0, 5))  # local 22:00
-        runs = self.store.list_runs(task_id=task['id'])
-        self.assertEqual(len(runs), 2)
-        wave2 = next(r for r in runs if r['dedup_key'].endswith(':at:22:00'))
-        await self.settle(wave2['id'])
-        self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-22:00'])
+        with self.wave_clock(10, 0):
+            task = self.local_task(['10:20', '14:30', '22:00'])
+            self.assert_created_before(task, 2, 20)
+            key = f"sign:{task['id']}:2026-12-26:at:14:30"
+            run, _ = self.store.reserve_run(task['id'], task['revision'], key, 'schedule')
+            self.store.set_run_status(run['id'], 'running')
+            self.store.begin_action(run['id'], 0, 'wait', reason='指定时间随机延迟')
+            await self.engine.close()
+            self.engine = Engine(self.store, self.gateway)
+            await self.engine.start()
+            self.assertEqual(self.store.get_run(run['id'])['status'], 'unknown')
+            await self.engine.tick(self.at_utc(14, 0, 5))  # local 22:00
+            runs = self.store.list_runs(task_id=task['id'])
+            self.assertEqual(len(runs), 2)
+            wave2 = next(r for r in runs if r['dedup_key'].endswith(':at:22:00'))
+            self.assertEqual(wave2['dedup_key'], f"sign:{task['id']}:2026-12-26:at:22:00")
+            await self.settle(wave2['id'])
+            self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-22:00'])
 
     async def test_deleting_middle_wave_does_not_collide_later_time_key(self):
         task = self.local_task(['10:20', '14:30', '20:00'])
@@ -289,17 +323,24 @@ class WaveEngineTests(EngineCase):
         self.assertEqual(len(keys), 2)
 
     async def test_manual_enqueue_by_wave_index_reserves_only_that_wave(self):
-        task = self.local_task(['10:20', '14:30'], extra={1: {'jitter_seconds': 300}})
-        run = await self.engine.enqueue(task['id'], task['revision'], 'manual:x', 'manual', wave_index=1)
-        done = await self.settle(run['id'])
-        self.assertEqual(done['status'], 'submitted')
-        from zoneinfo import ZoneInfo
-        today = datetime.now(timezone.utc).astimezone(ZoneInfo('Asia/Shanghai')).date().isoformat()
-        self.assertEqual(done['dedup_key'], f"sign:{task['id']}:{today}:at:14:30")
-        self.assertTrue(done['dedup_key'].endswith(':at:14:30'))
-        # Manual run skips jitter (no leading wait action) and sends only wave 1.
-        self.assertEqual([a['type'] for a in self.store.list_actions(run['id'])], ['send'])
-        self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-14:30'])
-        # The 14:30 scheduled wave is now reserved and will not fire again.
-        await self.engine.tick(self.at_utc(6, 30, 2))
-        self.assertEqual(len(self.store.list_runs(task_id=task['id'])), 1)
+        with self.wave_clock(6, 0):
+            task = self.local_task(['10:20', '14:30'], extra={1: {'jitter_seconds': 300}})
+            self.assert_created_before(task, 2, 20)
+            run = await self.engine.enqueue(task['id'], task['revision'], 'manual:x', 'manual', wave_index=1)
+            done = await self.settle(run['id'])
+            self.assertEqual(done['status'], 'submitted')
+            today = self.BUSINESS_DAY.isoformat()
+            self.assertEqual(done['dedup_key'], f"sign:{task['id']}:{today}:at:14:30")
+            self.assertTrue(done['dedup_key'].endswith(':at:14:30'))
+            # Manual run skips jitter (no leading wait action) and sends only wave 1.
+            self.assertEqual([a['type'] for a in self.store.list_actions(run['id'])], ['send'])
+            self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-14:30'])
+            # The 14:30 scheduled wave is now reserved and will not fire again.
+            # Prove dedup, not updated_at filtering, blocks it: due_waves must yield this wave.
+            self.assertLess(datetime.fromisoformat(self.store.get_task(task['id'])['updated_at']),
+                            self.at_utc(6, 30))
+            due = due_waves(self.store.get_task(task['id']), self.at_utc(6, 30, 2))
+            self.assertEqual([key for _wave, key in due], [done['dedup_key']])
+            await self.engine.tick(self.at_utc(6, 30, 2))
+            self.assertEqual(len(self.store.list_runs(task_id=task['id'])), 1)
+            self.assertEqual([c['text'] for c in self.gateway.calls], ['msg-14:30'])

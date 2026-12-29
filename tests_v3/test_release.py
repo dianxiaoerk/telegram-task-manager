@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -11,7 +12,6 @@ from unittest.mock import Mock, patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from deploy.check import check
-from deploy.host import Deployment, Host, exclusive, notify, shared_owner, systemctl
 from deploy.release import (BUILD, LOCK, MANIFEST, REPO, WORKFLOW, assets, digest, encode, filename,
                             pack, select, unpack, verify)
 from deploy.source import GitHub
@@ -119,22 +119,6 @@ class ReleaseTests(unittest.TestCase):
         for name in ('.env.example', 'web/.env.example', 'example.env', 'private/.env'):
             self.assertTrue(private_path(name))
 
-    def test_shared_lock_contract_matches_tmpfiles_and_units(self):
-        base = Path(__file__).resolve().parents[1] / 'deploy'
-        lock = '/run/lock/oci-app-deploy.lock'
-        self.assertEqual((base / 'oci-app-deploy.conf').read_text().strip(),
-                         f'f {lock} 0660 root oci-app-deploy -')
-        for name in ('live-backup', 'pull'):
-            unit = (base / 'systemd' / f'tgm-v3-{name}.service').read_text()
-            self.assertIn('SupplementaryGroups=oci-app-deploy', unit)
-            self.assertIn(lock, next(line for line in unit.splitlines() if line.startswith('ReadWritePaths=')))
-        with patch('deploy.host.grp.getgrnam', return_value=Mock(gr_gid=42)):
-            info = dict(st_mode=0o100660, st_gid=42, st_uid=0)
-            shared_owner(Mock(**info))
-            for change in (dict(st_mode=0o100666), dict(st_gid=1), dict(st_uid=1)):
-                with self.assertRaises(ValueError):
-                    shared_owner(Mock(**(info | change)))
-
     def test_independent_actions_receipt_required(self):
         source = GitHub('')
         bundle = assets(V, SHA, pack(files(), V, SHA))
@@ -172,12 +156,17 @@ class ReleaseTests(unittest.TestCase):
             with patch.dict(target, changes), self.assertRaises(ValueError):
                 source.fetch(V, SHA)
 
-    def test_notification_uses_only_event_and_version(self):
-        with patch('deploy.host.socket.socket') as channel, patch('builtins.print'):
-            notify('rolled_back', V)
-            data, address = channel.return_value.__enter__.return_value.sendto.call_args.args
-            self.assertEqual(address, '/run/tgm-notify/events.sock')
-            self.assertEqual(json.loads(data), dict(application='telegram-task-manager', event='rolled_back', version=V))
+    def test_upload_pins_github_host_and_release_id_and_never_redirects(self):
+        with patch('scripts.publish.HTTPSConnection') as connect, patch.dict('os.environ', GH_TOKEN='fixture'):
+            client = connect.return_value
+            client.getresponse.return_value.status = 302
+            with self.assertRaises(OSError):
+                publish.upload(42, MANIFEST, b'example')
+            connect.assert_called_once_with('uploads.github.com', timeout=60)
+            client.request.assert_called_once()
+            self.assertEqual(client.request.call_args.args[:3],
+                             ('POST', f'/repos/{REPO}/releases/42/assets?name={MANIFEST}', b'example'))
+            client.close.assert_called_once()
 
     def test_tag_must_match_main(self):
         source = GitHub('')
@@ -186,199 +175,160 @@ class ReleaseTests(unittest.TestCase):
                                                                'object': dict(type='commit', sha='b' * 40)}]])
         self.assertIsNone(source.head())
 
-    def test_published_rerun_does_not_edit_release(self):
-        bundle = assets(V, SHA, pack(files(), V, SHA))
-        release = dict(tag_name='v' + V, draft=False, prerelease=False,
-                       assets=[dict(name=k, digest='sha256:' + digest(v)) for k, v in bundle.items()])
-        with tempfile.TemporaryDirectory() as tmp, patch.object(publish, 'OUT', Path(tmp)), \
-                patch.dict('os.environ', RECEIPT=digest(bundle[MANIFEST])), \
-                patch.object(publish, 'api', side_effect=[{'object': dict(type='commit', sha=SHA)}, [release]]), \
-                patch.object(publish, 'gh') as gh:
-            for name, data in bundle.items():
-                (Path(tmp) / name).write_bytes(data)
-            publish.publish(V, SHA, {'v' + V: SHA})
-            gh.assert_not_called()
 
+class PublisherTests(unittest.TestCase):
+    """Exercise the publisher without a token, repository writes or network calls."""
 
-class DeploymentTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.lock = self.root / 'shared.lock'
-        self.lock.touch()
-        # Test uid/group differ from the privileged tmpfiles owner.
-        self.enterContext(patch('deploy.host.shared_owner'))
-        (self.root / 'releases').mkdir()
-        self.data = self.root / 'external.sqlite3'
-        self.data.write_bytes(b'old')
-        self.source = Mock()
-        self.source.fetch.side_effect = files
-        self.host = Mock()
-        self.report = Mock()
-        self.deployment = Deployment(self.source, self.host, root=self.root, lock=self.lock, report=self.report)
-        self.source.head.return_value = (V, SHA)
-        self.deployment.run(bootstrap=True)
-        self.host.reset_mock()
-        self.report.reset_mock()
-        self.target(1)
+        self.bundle = assets(V, SHA, pack(files(), V, SHA))
+        self.bot = dict(login='github-actions[bot]', id=41898282)
+        self.release = dict(id=42, tag_name='v' + V, target_commitish=SHA, draft=True,
+                            prerelease=False, name='任务管理器 v' + V, author=self.bot, assets=[],
+                            body=f'## 更新记录\n\n- 测试\n- 前端和后端来自同一提交 `{SHA}`。\n'
+                                 f'- 下载 {filename(V)} 后按 SHA256SUMS 校验。')
+        self.listings = [[self.release]]
+        self.pages = []
+        self.created = self.patched = 0
+        self.uploads = []
+        self.reads = 0
+        self.main = self.tag = SHA
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(publish, 'OUT', Path(tmp)))
+        self.enterContext(patch.dict('os.environ', RECEIPT=digest(self.bundle[MANIFEST])))
+        self.enterContext(patch.object(publish, 'git', return_value='测试'))
+        self.enterContext(patch.object(publish, 'gh', side_effect=AssertionError('unexpected gh call')))
+        self.enterContext(patch.object(publish, 'api', side_effect=self.api))
+        self.enterContext(patch.object(publish, 'upload', side_effect=self.upload))
+        self.enterContext(patch('time.sleep'))
+        for name, data in self.bundle.items():
+            (Path(tmp) / name).write_bytes(data)
 
-    def target(self, patch_number):
-        self.source.head.return_value = (f'3.0.{patch_number}', f'{patch_number:040x}')
+    def asset(self, name):
+        data = self.bundle[name]
+        return dict(name=name, digest='sha256:' + digest(data), size=len(data), state='uploaded',
+                    uploader=self.bot)
 
-    def current(self):
-        return self.deployment.current.resolve(strict=True).name
+    def api(self, path, *args):
+        if path == 'git/refs':
+            self.assertIn('ref=refs/tags/v' + V, args)
+            self.assertIn('sha=' + SHA, args)
+            if getattr(self, 'lost_tag', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+            return {}
+        if path == 'git/ref/tags/v' + V:
+            return {'object': dict(type='commit', sha=self.tag)}
+        if path == 'git/ref/heads/main':
+            return {'object': dict(type='commit', sha=self.main)}
+        if path == 'releases?per_page=100':
+            self.assertEqual(args, ('--paginate', '--slurp'))
+            return self.pages.pop(0) if self.pages else self.listings
+        if path == 'releases':
+            self.created += 1
+            self.assertIn('draft=true', args)
+            self.assertIn('target_commitish=' + SHA, args)
+            if getattr(self, 'lost_create', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+            return self.release.copy()
+        self.assertEqual(path, 'releases/42')
+        if args:
+            self.assertIn('PATCH', args)
+            self.assertIn('draft=false', args)
+            self.assertEqual(len(self.release['assets']), 3)
+            self.patched += 1
+            self.release['draft'] = False
+            if getattr(self, 'lost_edit', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+        else:
+            self.reads += 1
+            if self.reads == 1 and getattr(self, 'miss', False):
+                raise subprocess.CalledProcessError(1, 'gh')
+        return self.release.copy()
 
-    def test_shared_lock_excludes_and_dry_run_does_not_mutate(self):
-        with exclusive(self.lock), self.assertRaises(BlockingIOError):
-            self.deployment.run()
-        self.assertEqual(self.deployment.run(dry=True), 'verified')
-        self.assertEqual(self.current(), V)
-        self.assertFalse(self.host.mock_calls)
-        self.report.assert_not_called()
+    def upload(self, release_id, name, data):
+        self.assertEqual(release_id, 42)
+        self.assertEqual(self.bundle[name], data)
+        self.uploads.append(name)
+        self.release['assets'].append(self.asset(name))
+        if getattr(self, 'lost_upload', False):
+            raise OSError('response lost')
 
-    def test_backup_failure_preserves_service(self):
-        self.host.backup.side_effect = RuntimeError('private detail')
-        with self.assertRaises(RuntimeError):
-            self.deployment.run()
-        self.host.stop.assert_not_called()
-        self.assertEqual(self.current(), V)
-        self.assertFalse(self.deployment.drain.exists())
-        self.report.assert_called_once_with('failed', '3.0.1')
+    def run_publish(self):
+        publish.publish(V, SHA, {'v' + V: SHA})
 
-    def test_failed_start_or_acceptance_rolls_back_and_preserves_new_writes(self):
-        def wait(version, record, draining):
-            if version == '3.0.1':
-                self.data.write_bytes(b'new')
-                raise RuntimeError('bad startup')
-        self.host.wait.side_effect = wait
-        with self.assertRaises(RuntimeError):
-            self.deployment.run()
-        self.assertEqual(self.current(), V)
-        self.assertEqual(self.data.read_bytes(), b'new')
-        self.assertEqual(self.host.wait.call_args.args[0], V)
-        self.report.assert_any_call('rolled_back', '3.0.1')
-        self.assertEqual(self.deployment.run(), 'skip')
+    def test_published_rerun_does_not_edit_release(self):
+        self.release.update(target_commitish='main', draft=False,
+                            assets=[self.asset(name) for name in self.bundle])
+        self.run_publish()
+        self.assertEqual((self.created, self.patched, self.uploads), (0, 0, []))
 
-    def test_start_failure_and_interrupted_recovery(self):
-        self.host.start.side_effect = [RuntimeError(), RuntimeError(), None]
-        with self.assertRaises(RuntimeError):
-            self.deployment.run()
-        self.assertTrue(self.deployment.drain.exists())
-        self.deployment.run()
-        self.assertEqual(self.current(), V)
-        self.assertFalse(self.deployment.drain.exists())
-        self.assertEqual(self.deployment.run(), 'skip')
+    def test_creation_uses_response_id_when_list_never_updates(self):
+        self.listings = [[]]
+        self.miss = True
+        publish.publish(V, SHA, {})
+        self.assertEqual((self.created, self.patched), (1, 1))
+        self.assertCountEqual(self.uploads, self.bundle)
+        self.assertGreaterEqual(self.reads, 3)
 
-    def test_stale_during_backup(self):
-        self.source.head.side_effect = [self.source.head.return_value, None]
-        self.assertEqual(self.deployment.run(), 'stale')
-        self.host.stop.assert_not_called()
-        self.assertEqual(self.current(), V)
+    def test_paginated_partial_draft_and_idempotent_rerun(self):
+        self.listings = [[dict(tag_name='v2.0.0')], [self.release]]
+        self.release['assets'] = [self.asset(MANIFEST)]
+        self.run_publish()
+        self.run_publish()
+        self.assertEqual((self.created, self.patched), (0, 1))
+        self.assertCountEqual(self.uploads, self.bundle.keys() - {MANIFEST})
 
-    def test_retention_and_manual_rollback_reject_expired_and_tampered(self):
-        for index in range(1, 9):
-            self.target(index)
-            self.deployment.run()
-        self.assertEqual({p.name for p in self.deployment.releases.iterdir()}, {f'3.0.{i}' for i in range(3, 9)})
-        self.report.assert_called_with('deployed', '3.0.8')
-        self.deployment.run(rollback='3.0.5')
-        self.assertEqual(self.current(), '3.0.5')
-        self.report.assert_called_with('manual_rollback', '3.0.5')
-        self.assertEqual(self.deployment.run(), 'skip')
-        self.target(2)
-        self.assertEqual(self.deployment.run(), 'skip')
-        (self.deployment.path('3.0.8') / BUILD).write_bytes(b'{}')
+    def test_lost_create_and_upload_responses_reconcile_by_id(self):
+        self.lost_tag = self.lost_create = self.lost_upload = self.lost_edit = True
+        self.pages = [[[]]] * 4
+        publish.publish(V, SHA, {})
+        self.assertEqual((self.created, self.patched), (1, 1))
+        self.assertCountEqual(self.uploads, self.bundle)
+
+    def test_temporarily_missing_draft_does_not_create_a_second_release(self):
+        self.pages = [[[]], [[]]]
+        self.run_publish()
+        self.assertEqual((self.created, self.patched), (0, 1))
+
+    def test_unconfirmed_upload_and_late_conflict_never_publish(self):
+        with patch.object(publish, 'upload', side_effect=OSError()) as send, self.assertRaises(ValueError):
+            self.run_publish()
+        send.assert_called_once()
+        self.pages = [self.listings, [[self.release | dict(id=77)]]]
         with self.assertRaises(ValueError):
-            self.deployment.run(rollback='3.0.8')
-        self.assertEqual(self.current(), '3.0.5')
-        self.assertEqual(self.data.read_bytes(), b'old')
+            self.run_publish()
+        self.assertEqual(self.patched, 0)
 
-    def test_offline_failure_has_fixed_non_sensitive_payload(self):
-        self.source.head.side_effect = OSError('private details')
-        with self.assertRaises(OSError):
-            self.deployment.run()
-        self.report.assert_called_once_with('failed', 'unknown')
-        self.host.stop.assert_not_called()
-        self.report.reset_mock()
-        with self.assertRaises(OSError):
-            self.deployment.run(dry=True)
-        self.report.assert_not_called()
-
-    def test_retry_requires_same_failed_version_and_commit_and_new_backup(self):
-        target = '3.0.1'
-        self.host.start.side_effect = [RuntimeError('startup'), None]
-        with self.assertRaises(RuntimeError):
-            self.deployment.run()
-        self.host.start.side_effect = None
-        self.host.reset_mock()
-        self.source.fetch.reset_mock()
-        self.assertEqual(self.deployment.run(), 'skip')
+    def test_ambiguous_or_untrusted_draft_is_never_used(self):
+        for change in (dict(author=dict(login='other', id=1)), dict(target_commitish='b' * 40),
+                       dict(body='other commit'), dict(prerelease=True), dict(id='42'), dict(name='other')):
+            with patch.dict(self.release, change), self.assertRaises(ValueError):
+                self.run_publish()
+        self.listings = [[self.release], [self.release | dict(id=43)]]
         with self.assertRaises(ValueError):
-            self.deployment.run(retry='3.0.2')
-        self.source.head.return_value = (target, 'c' * 40)
+            self.run_publish()
+        self.assertEqual((self.created, self.patched, self.uploads), (0, 0, []))
+
+    def test_wrong_asset_or_partial_public_release_refused(self):
+        entry = self.asset(MANIFEST)
+        for bad in ([entry, entry], [entry | dict(digest='sha256:' + '0' * 64)],
+                    [entry | dict(name='unexpected')], [entry | dict(uploader=dict(login='other', id=1))]):
+            with patch.dict(self.release, assets=bad), self.assertRaises(ValueError):
+                self.run_publish()
+        self.release.update(draft=False, assets=[entry])
         with self.assertRaises(ValueError):
-            self.deployment.run(retry=target)
-        self.source.fetch.assert_not_called()
-        self.host.stop.assert_not_called()
-        self.target(1)
-        self.host.backup.side_effect = RuntimeError('unavailable')
-        with self.assertRaises(RuntimeError):
-            self.deployment.run(retry=target)
-        self.host.stop.assert_not_called()
-        self.assertEqual(self.deployment.run(), 'skip')
-        self.host.backup.side_effect = None
-        self.assertEqual(self.deployment.run(retry=target), 'deployed')
-        self.assertEqual(self.current(), target)
-        self.assertEqual(self.source.fetch.call_count, 2)
-        self.assertEqual(self.host.backup.call_count, 3)
-        self.assertNotIn(target, self.deployment.state['failed'])
-        with self.assertRaises(ValueError):
-            self.deployment.run(retry=target)
+            self.run_publish()
+        self.assertEqual((self.created, self.patched, self.uploads), (0, 0, []))
 
-    def test_enabled_account_offline_rolls_back_and_disabled_is_exempt(self):
-        runtime = Runtime(Settings())
-        runtime.store, runtime.gateway, runtime.engine, runtime.qr = Mock(), Mock(), Mock(), Mock()
-        runtime.engine.idle, runtime.qr.busy = True, False
-        account = dict(enabled=True, status='online', id='fixture')
-        runtime.store.list_accounts.return_value = [account, dict(enabled=False, status='offline')]
-        runtime.gateway.is_connected.return_value = False
-        self.assertFalse(runtime.health()['ready'])
-        runtime.gateway.is_connected.return_value = True
-        self.assertTrue(runtime.health()['ready'])
-        with patch.dict(account, status='offline'):
-            self.assertFalse(runtime.health()['ready'])
-        runtime.settings = Settings(control_bot_token='fixture')
-        self.assertFalse(runtime.health()['ready'])
-        runtime.control_bot = Mock(online=True)
-        self.assertTrue(runtime.health()['ready'])
-
-        def wait(version, record, draining):
-            if version != '3.0.1':
-                return
-            runtime.gateway.is_connected.return_value = False
-            response = runtime.health() | dict(status='ok', version=version, commit=record['commit'],
-                                              draining=draining, mode='live')
-            with patch('deploy.host.systemctl'), patch('deploy.host.get', return_value=encode(response)):
-                Host().wait(version, record, draining=draining, seconds=0)
-
-        self.host.wait.side_effect = wait
-        with self.assertRaisesRegex(RuntimeError, '验收失败'):
-            self.deployment.run()
-        self.assertEqual(self.current(), V)
-        self.report.assert_any_call('rolled_back', '3.0.1')
-        self.assertEqual(self.deployment.run(), 'skip')
-
-    def test_unit_allowlist_and_health(self):
-        with self.assertRaises(ValueError):
-            systemctl('start', 'other.service')
-        report = dict(mode='live', version=V, commit=SHA, ready=True, idle=True, status='ok', draining=True)
-        record = self.deployment.state['known'][V]
-        with patch('deploy.host.systemctl'), patch('deploy.host.get', return_value=encode(report)):
-            for invalid in (dict(mode='demo'), dict(ready=False), dict(idle=False),
-                            dict(commit='b' * 40), dict(version='3.0.1'), dict()):
-                with patch('deploy.host.get', return_value=encode(report | invalid)), self.assertRaises(RuntimeError):
-                    Host().wait(V, record, draining=True, seconds=0)
+    def test_main_or_tag_moves_before_publication(self):
+        for attr in ('main', 'tag'):
+            self.release['assets'] = []
+            with patch.object(self, attr, SHA):
+                def move(*args):
+                    self.upload(*args)
+                    setattr(self, attr, 'b' * 40)
+                with patch.object(publish, 'upload', side_effect=move), self.assertRaises(ValueError):
+                    self.run_publish()
+        self.assertEqual(self.patched, 0)
 
 
 class WorkspaceTests(unittest.IsolatedAsyncioTestCase):

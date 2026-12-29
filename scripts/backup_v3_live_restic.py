@@ -141,14 +141,10 @@ def main(*, offline=False, tag=None):
     try:
         print(json.dumps(backup(offline=offline, tag=tag), sort_keys=True))
     except Exception as error:
-        print(f'V3 live backup failed: {error}', file=sys.stderr)
+        print(f'V3 live backup failed: {type(error).__name__}', file=sys.stderr)
         return 1
     return 0
 
 
 if __name__ == '__main__':
-    # Direct maintenance calls also serialize with both applications.
-    # The installed snapshot unit is called with the outer lock already held.
-    with open(os.getenv('TGM_DEPLOY_LOCK', '/run/lock/oci-app-deploy.lock'), 'r+') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        raise SystemExit(main())
+    raise SystemExit(main())
