@@ -30,6 +30,14 @@ npm --prefix web run build
 
 预览中的「用群消息试算」与「试算机器人题目」均为本地检查。运行记录里的「已提交」表示客户端已响应，签到和领取结果以目标对话中的回执为准。
 
+## 从 NotifyHub 打开工作台
+
+免密入口默认关闭。仅单进程 live 实例在 `TGM_SSO_ENABLED=true`、已配置专用 `TGM_BRIDGE_TOKEN`、`TGM_PUBLIC_ORIGIN=https://tg.zhangzk.cn` 且 Secure Cookie 生效时支持。HTTPS 来源会自动启用 Secure。**开启后，持有桥凭据的本机程序可换取管理员会话**。先按[发布手册](docs/RELEASE.md)确认凭据仅供可信 NotifyHub 直连使用。
+
+NotifyHub 在主人点击时向 `http://127.0.0.1:20228/api/bridge/sso/ticket` 发送带唯一 `X-Bridge-Token` 的 POST，JSON 为 `{}`。返回的票据只放在 `/sso` 的 URL 片段中，有效期 30 秒。工作台仅在顶层页面可见、已激活且清除片段后同源 POST 兑换。GET 和 HEAD 不消费。最多保留 8 张有效票，过期或用过的票须重新申请。能读取完整链接并执行前台脚本或主动兑换的预览器也能抢兑。不要转发链接、截图或记录请求正文。
+
+新会话只在实际打开的浏览器内有效，最长 12 小时，Cookie 为 HttpOnly、Secure、SameSite=Lax。已有有效会话不续期、不改写，密码登录保持 Strict。兑换失败、浏览器限制脚本或 Cookie、换浏览器时可重新打开控制台或从干净的根地址使用密码登录。服务重启会清空全部会话和票据。
+
 ## 新版验证
 
 ```bash
@@ -44,8 +52,10 @@ npm --prefix web run build
 
 ```bash
 .venv/bin/python -m task_manager --demo --data-dir /tmp/tgm-e2e --port 20225
-E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e
+PATH="$PWD/.venv/bin:$PATH" E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e
 ```
+
+其中免密用例需要本机 Chrome 和 OpenSSL，会自行启动隔离 HTTPS 服务，单独运行见[发布手册](docs/RELEASE.md)。
 
 合成性能检查使用 `.venv/bin/python scripts/benchmark_v3.py`，只操作临时 SQLite 数据，不读取运行目录。
 

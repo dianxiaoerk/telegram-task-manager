@@ -40,3 +40,26 @@ systemctl enable --now tgm-v3-pull.timer
 每半小时检查公开仓库的正式发布。部署和日备份共用 /var/lock/tg-ops.lock，最多等待 300 秒。部署核对主线提交、Actions 成功记录、清单及 SHA-256，依赖锁变化时先由运维更新虚拟环境。空闲时停服，将整个 /var/lib/tgm-v3-live（含数据库、账号和控制机器人会话）归档到 /var/backups/tgm-v3，原子替换 app 后重启，检查版本、提交和 ready。检查失败时自动切回。保留最近五版和五次切换备份。
 
 人工回退前暂停定时器，在 /opt/tgm-v3-test/ops 执行 `flock -w 300 /var/lock/tg-ops.lock python3 -B -m deploy.live --rollback 3.0.1`，首次可选 initial。回退只切换代码，保留期间产生的数据。执行 `systemctl start tgm-v3-pull.service` 恢复最新版，再启动定时器。查看单元日志确认结果。日备份沿用原加密仓库、定时器和保留周期。
+
+## 可选的 NotifyHub 免密入口
+
+### 验收环境
+
+构建前端后，在已安装依赖的 Python 3.12 虚拟环境中运行下列测试。需要本机 Chrome 和 OpenSSL。用例启动临时 HTTPS 回环服务、虚拟 Telegram 和全新浏览器配置，将测试域名映射到随机回环端口并在签发前校验连接地址。此处设置 `E2E_BASE_URL` 只用于关闭 Vite 自动启动。
+
+```sh
+. .venv/bin/activate
+E2E_BASE_URL=http://127.0.0.1:20225 npm --prefix web run test:e2e -- sso.spec.ts
+```
+
+### 发布顺序
+
+1. 记录两端运行版本、提交、回退目录，核对共用部署锁、现有 R2 备份和 iCloud 接入配置备份。仅核对匹配结果。确认 TaskManager 单进程运行于 `127.0.0.1:20228`，NotifyHub 所有任务桥请求均直连，不使用环境代理或跳转。桥凭据必须仅供受信任的 NotifyHub 使用。若有其他读取者或现状不明，先隔离凭据，保持开关关闭。
+2. 确认隧道保留公网 Host 和代理标记，不采样正文、Cookie 或鉴权头，关闭登录页的 HTML 注入、缓存和脚本改写。签发只认精确回环 Host、真实回环对端和唯一桥凭据，拒绝代理头（含任意 `CF-*`）、Origin 及 `Sec-Fetch-*`。无需改 Tunnel 规则或迁移数据库。
+3. 先发布 TaskManager。在空闲窗口设定 `TGM_PUBLIC_ORIGIN=https://tg.zhangzk.cn`，核实 Secure 生效，按需设 `TGM_SSO_ENABLED=true`，按原流程受控重启。确认健康、版本、旧桥三项只读、密码登录正常，匿名业务 API 返回 401，公网无法签发。重启会清空所有内存票据和网页会话。
+4. 再发布 NotifyHub。验证无片段和预抓不会兑换，正常点击只向 `/api/auth/sso/consume` 提交一次，同源 JSON 不超过 256 字节，成功 302 到固定的 `/`。已有有效会话不续期。有效会话总数达到 120 后暂停通过票据新建，为密码登录保留 8 个名额。票据一经提交并通过校验即销毁，失败须重新申请。只记录状态和耗时，不保存链接、票据、摘要或浏览器跟踪。
+5. 用 iOS、Android、Desktop 真机分别检查总览、任务和服务目录入口，记录版本、实际浏览器、切换重开、慢网补点、静默拦截及过期重试。验证新旧两端混用和原生 Bot 菜单均能使用干净根地址密码登录。桌面与移动视口模拟不能替代真机。若发现主动预览抢兑，关停免密入口，改为明确点击确认后再启用。
+
+### 撤销和回退
+
+疑似泄漏或越权时先关闭 `TGM_SSO_ENABLED` 并受控重启 TaskManager，立即撤销内存票据和会话。只回退 NotifyHub 无法撤销已发会话。常规回退先暂停两端同步计时器、等待在途部署结束，先退 NotifyHub，再按上文持锁回退 TaskManager 至预检记录的版本。保留实时库和游标，复核健康、匿名拒绝、密码登录、桥读取与任务状态后再恢复同步。

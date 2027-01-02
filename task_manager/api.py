@@ -7,9 +7,9 @@ from zoneinfo import ZoneInfo
 
 from aiohttp import web
 
-from . import bridge
+from . import bridge, sso
 from .accounts import routes as accounts
-from .auth import COOKIE
+from .auth import COOKIE, SESSION_TTL
 from .build import COMMIT
 from .gateway import GatewayRejected
 from .http_support import RUNTIME, SESSION, body, exact
@@ -31,55 +31,68 @@ def session_payload(runtime, session):
     return result
 
 
+DEFAULT_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+               "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+               "base-uri 'self'; frame-ancestors 'none'")
+
+
+async def dispatch_api(request, handler):
+    rt = request.app[RUNTIME]
+    path = request.path
+    if handler is static:
+        raise web.HTTPNotFound()
+    write = request.method not in ('GET', 'HEAD', 'OPTIONS')
+    if write:
+        rt.auth.check_origin(request)
+    public = path in ('/api/health', '/api/session', '/api/auth/login', '/api/auth/demo')
+    if handler is bridge.read or handler is bridge.issue_ticket:
+        bridge.authorize(request, rt.settings.bridge_token)
+    elif not public and handler is not sso.consume:
+        session = rt.auth.require(request)
+        request[SESSION] = session
+        if write:
+            rt.auth.csrf(request, session)
+    if path == '/api/health':
+        return await handler(request)
+    if rt.draining:
+        raise DomainError('draining', '工作台正在升级，请稍后重试', 503)
+    rt.inflight += 1
+    try:
+        return await handler(request)
+    finally:
+        rt.inflight -= 1
+
+
 @web.middleware
 async def boundaries(request, handler):
+    api = request.path == '/api' or request.path.startswith('/api/')
     try:
-        rt = request.app[RUNTIME]
-        path = request.path
-        if path == '/api' or path.startswith('/api/'):
-            # Unmatched GET/HEAD requests land on the SPA catch-all.
-            if handler is static:
-                raise web.HTTPNotFound()
-            if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-                rt.auth.check_origin(request)
-            public = path in ('/api/health', '/api/session', '/api/auth/login', '/api/auth/demo')
-            if handler is bridge.read:
-                bridge.authorize(request, rt.settings.bridge_token)
-            elif not public:
-                session = rt.auth.require(request)
-                request[SESSION] = session
-                if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-                    rt.auth.csrf(request, session)
-            if path == '/api/health':
-                response = await handler(request)
-            else:
-                if rt.draining:
-                    raise DomainError('draining', '工作台正在升级，请稍后重试', 503)
-                rt.inflight += 1
-                try:
-                    response = await handler(request)
-                finally:
-                    rt.inflight -= 1
-            response.headers['Cache-Control'] = 'no-store'
-        else:
-            response = await handler(request)
-        response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['Referrer-Policy'] = 'no-referrer'
-        response.headers['X-Frame-Options'] = 'DENY'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-        return response
+        response = await dispatch_api(request, handler) if api else await handler(request)
     except (DomainError, GatewayRejected) as error:
         details = dict(code=error.code, message=error.message)
         if error.fields:
             details['fields'] = error.fields
-        return web.json_response({'error': details}, status=error.status, headers={'Cache-Control': 'no-store'})
+        response = web.json_response({'error': details}, status=error.status)
     except web.HTTPException as error:
-        return web.json_response({'error': {'code': 'http_error', 'message': '请求的资源不存在' if error.status == 404 else error.reason}}, status=error.status)
+        message = '请求的资源不存在' if error.status == 404 else error.reason
+        response = web.json_response({'error': {'code': 'http_error', 'message': message}}, status=error.status)
     except asyncio.CancelledError:
         raise
     except Exception as error:
         log.error('HTTP request failed: %s', type(error).__name__)
-        return web.json_response({'error': {'code': 'internal_error', 'message': '服务暂时无法完成操作，请刷新后核对状态'}}, status=500, headers={'Cache-Control': 'no-store'})
+        response = web.json_response({'error': {'code': 'internal_error',
+                                                'message': '服务暂时无法完成操作，请刷新后核对状态'}}, status=500)
+    return response
+
+
+async def security_headers(request, response):
+    # Also cover responses produced before middleware, e.g. rejected Expect.
+    if request.path in ('/api', '/sso') or request.path.startswith('/api/') or response.status >= 400:
+        response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Content-Security-Policy'] = sso.CSP if request.path == '/sso' else DEFAULT_CSP
 
 
 async def session(request):
@@ -101,7 +114,7 @@ async def login(request):
 def logged_in(rt, record):
     response = web.json_response(session_payload(rt, record))
     response.set_cookie(COOKIE, record['id'], httponly=True, samesite='Strict',
-                        secure=rt.settings.secure_cookie, max_age=12 * 3600, path='/')
+                        secure=rt.settings.secure_cookie, max_age=SESSION_TTL, path='/')
     return response
 
 
@@ -178,8 +191,16 @@ async def static(request):
     return web.Response(text='新版前端尚未构建。请在 web/ 运行 npm ci 和 npm run build，然后刷新。', content_type='text/plain', status=503)
 
 
+class ProtocolLogger(logging.LoggerAdapter):
+    def process(self, msg, kwargs):
+        # Parser exceptions can contain raw request lines, headers or body bytes.
+        kwargs['exc_info'] = None
+        return msg, kwargs
+
+
 def create_app(settings, gateway=None):
-    app = web.Application(middlewares=[boundaries], client_max_size=2 * 1024 * 1024)
+    app = web.Application(middlewares=[boundaries], client_max_size=2 * 1024 * 1024,
+                          handler_args={'access_log': None, 'logger': ProtocolLogger(log, {})})
     rt = Runtime(settings, gateway=gateway)
     app[RUNTIME] = rt
 
@@ -191,6 +212,7 @@ def create_app(settings, gateway=None):
             await rt.close()
 
     app.cleanup_ctx.append(lifecycle)
+    app.on_response_prepare.append(security_headers)
     app.add_routes([
         web.get('/api/session', session), web.post('/api/auth/login', login),
         web.post('/api/auth/demo', demo_login), web.post('/api/auth/logout', logout),
@@ -198,6 +220,8 @@ def create_app(settings, gateway=None):
         *bridge.routes, *accounts.routes, *tasks.routes, *runs.routes,
         web.get('/api/settings', settings_view),
         web.post('/api/ai/test', test_ai),
+        web.post('/api/auth/sso/consume', sso.consume),
+        web.get('/sso', sso.landing),
         web.get('/{path:.*}', static),
     ])
     return app

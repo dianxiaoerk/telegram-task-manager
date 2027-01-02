@@ -6,6 +6,9 @@ import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+SSO_HOST = 'tg.zhangzk.cn'
+SSO_ORIGIN = 'https://' + SSO_HOST
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -31,6 +34,12 @@ class Settings:
     control_bot_token: str = field(default='', repr=False)
     control_bot_admin_id: int = 0
     bridge_token: str = field(default="", repr=False)
+    sso_enabled: bool = False
+
+    @property
+    def sso_available(self):
+        return (self.mode == 'live' and self.sso_enabled and bool(self.bridge_token.strip())
+                and self.public_origin == SSO_ORIGIN and self.secure_cookie)
 
     @classmethod
     def from_env(cls, *, demo=False, data_dir=None, host=None, port=None):
@@ -73,6 +82,7 @@ class Settings:
                    ai_timeout=int(os.environ.get('TGM_AI_TIMEOUT', '15')) if not demo else 15,
                    ai_vision=not demo and os.environ.get('TGM_AI_VISION', '').lower() == 'true',
                    bridge_token=os.getenv('TGM_BRIDGE_TOKEN', '').strip(),
+                   sso_enabled=os.getenv('TGM_SSO_ENABLED', '').strip().lower() == 'true',
                    control_bot_token=bot_token, control_bot_admin_id=int(bot_admin or 0),
                    host=host or os.environ.get('TGM_HOST', '127.0.0.1'),
                    port=port if port is not None else int(os.environ.get('TGM_PORT', '20225')),

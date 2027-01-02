@@ -19,6 +19,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.rt = self.app[RUNTIME]
         response = await self.client.post('/api/auth/demo')
         self.assertEqual(response.status, 200)
+        self.assertEqual(response.cookies['tgm_session']['samesite'], 'Strict')
         self.csrf = (await response.json())['csrf_token']
         self.headers = {'X-CSRF-Token': self.csrf}
         response = await self.client.post('/api/accounts/demo', json={'name': '合成账号'}, headers=self.headers)
@@ -619,6 +620,26 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(client.app[RUNTIME].store.list_accounts(), [])
             finally:
                 await client.close()
+
+    async def test_password_throttle_and_strict_cookie_with_sso_enabled(self):
+        from task_manager.gateway import FakeGateway
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Settings(mode='live', data_dir=Path(directory), secure_cookie=True,
+                                admin_password='long-synthetic-test-password', sso_enabled=True,
+                                public_origin='https://tg.zhangzk.cn', bridge_token='synthetic')
+            async with TestClient(TestServer(create_app(settings, FakeGateway()))) as client:
+                path = '/api/auth/login'
+                valid = {'username': 'admin', 'password': settings.admin_password}
+                login = await client.post(path, json=valid)
+                self.assertEqual(login.status, 200)
+                cookie = login.cookies['tgm_session']
+                self.assertEqual(cookie['samesite'], 'Strict')
+                self.assertTrue(cookie['secure'])
+                self.assertTrue(cookie['httponly'])
+                self.assertEqual(cookie['max-age'], '43200')
+                for _ in range(8):
+                    self.assertEqual((await client.post(path, json=valid | {'password': 'wrong'})).status, 401)
+                self.assertEqual((await client.post(path, json=valid)).status, 429)
 
     async def test_live_login_logout_and_demo_routes_disabled(self):
         from task_manager.gateway import FakeGateway

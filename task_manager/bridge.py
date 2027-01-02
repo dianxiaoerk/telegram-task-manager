@@ -1,14 +1,16 @@
-"""Loopback-only, read-only NotifyHub views."""
+"""Loopback-only NotifyHub views and optional single-use sign-in."""
 from datetime import datetime, timezone
 import hmac
 import re
 
 from aiohttp import web
 
+from . import sso
+from .auth import TICKET_TTL
 from .http_support import RUNTIME
 from .tasks.schedule import task_waves
 
-PROXY_HEADERS = {'forwarded', 'cf-connecting-ip', 'cf-connecting-ipv6', 'x-real-ip',
+PROXY_HEADERS = {'forwarded', 'x-real-ip',
                  'true-client-ip', 'via', 'x-client-ip', 'x-original-forwarded-for'}
 STATUS = {'queued': '排队中', 'running': '执行中', 'submitted': '已提交',
           'succeeded': '已成功', 'failed': '已失败', 'cancelled': '已取消', 'unknown': '结果未知'}
@@ -24,11 +26,24 @@ def authorize(request, token):
     if not peer or peer[0] not in ('127.0.0.1', '::1'):
         raise web.HTTPForbidden()
     for key in request.headers:
-        if key.lower() in PROXY_HEADERS or key.lower().startswith('x-forwarded-'):
+        if key.lower() in PROXY_HEADERS or key.lower().startswith(('x-forwarded-', 'cf-')):
             raise web.HTTPForbidden()
     values = request.headers.getall('X-Bridge-Token', [])
     if len(values) != 1 or not hmac.compare_digest(values[0].encode(), token.encode()):
         raise web.HTTPForbidden()
+
+
+async def issue_ticket(request):
+    rt = request.app[RUNTIME]
+    if not rt.settings.sso_available:
+        raise web.HTTPNotFound()
+    if (request.headers.getall('Host', []) != ['127.0.0.1:20228']
+            or 'Origin' in request.headers
+            or any(key.lower().startswith('sec-fetch-') for key in request.headers)):
+        raise web.HTTPForbidden()
+    if await sso.read_object(request):
+        raise web.HTTPBadRequest()
+    return web.json_response({'ticket': rt.auth.issue_ticket(), 'ttl': TICKET_TTL})
 
 
 def label(value, settings):
@@ -93,3 +108,4 @@ async def read(request):
 
 
 routes = [web.get('/api/bridge/' + name, read, allow_head=False) for name in ('summary', 'tasks', 'runs')]
+routes.append(web.post('/api/bridge/sso/ticket', issue_ticket))

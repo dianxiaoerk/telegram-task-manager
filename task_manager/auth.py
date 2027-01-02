@@ -11,6 +11,8 @@ from collections import defaultdict, deque
 from .models import DomainError
 
 COOKIE = 'tgm_session'
+SESSION_TTL = 12 * 3600
+TICKET_TTL = 30
 
 
 class Auth:
@@ -19,6 +21,7 @@ class Auth:
         self.salt = secrets.token_bytes(16)
         self.password_hash = self._hash(settings.admin_password)
         self.sessions = {}
+        self._tickets = {}
         self.attempts = defaultdict(deque)
         self._lock = threading.RLock()
 
@@ -58,9 +61,40 @@ class Auth:
             if len(self.sessions) >= 128:
                 raise DomainError('session_limit', '会话数量已达上限，请稍后重试', 429)
             session = dict(id=secrets.token_urlsafe(32), csrf_token=secrets.token_urlsafe(32),
-                           username=self.settings.admin_username, expires=time.monotonic() + 12 * 3600)
+                           username=self.settings.admin_username, expires=time.monotonic() + SESSION_TTL)
             self.sessions[session['id']] = session
             return session
+
+    def _prune_tickets(self, now):
+        for digest, deadline in list(self._tickets.items()):
+            if deadline <= now:
+                del self._tickets[digest]
+
+    def issue_ticket(self):
+        with self._lock:
+            now = time.monotonic()
+            self._prune_tickets(now)
+            if len(self._tickets) >= 8:
+                raise DomainError('ticket_limit', '请求过多，请稍后重试', 429)
+            ticket = secrets.token_urlsafe(32)
+            self._tickets[hashlib.sha256(ticket.encode()).digest()] = now + TICKET_TTL
+            return ticket
+
+    def consume_ticket(self, ticket, request):
+        """Burn first. Return a new session only if a cookie needs to be set."""
+        digest = hashlib.sha256(ticket.encode()).digest()
+        with self._lock:
+            now = time.monotonic()
+            deadline = self._tickets.pop(digest, None)
+            self._prune_tickets(now)
+            if deadline is None or now >= deadline:
+                raise DomainError('invalid_ticket', '请从控制台重新打开', 401)
+            if self.get(request) is not None:
+                return None
+            # get() prunes expired sessions under this same lock.
+            if len(self.sessions) >= 120:
+                raise DomainError('session_limit', '会话数量已达上限，请稍后重试', 429)
+            return self.create_session()
 
     def _prune(self):
         now = time.monotonic()

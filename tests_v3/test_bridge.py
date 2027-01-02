@@ -1,3 +1,4 @@
+from dataclasses import replace
 import os
 from pathlib import Path
 import tempfile
@@ -7,8 +8,8 @@ from unittest.mock import Mock, patch
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 from aiohttp import web
 
-from task_manager.api import create_app
-from task_manager.bridge import authorize
+from task_manager.api import boundaries, create_app
+from task_manager.bridge import authorize, issue_ticket
 from task_manager.config import Settings
 from task_manager.gateway import FakeGateway
 from task_manager.http_support import RUNTIME
@@ -16,12 +17,15 @@ from task_manager.runtime import Runtime
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
-    async def client(self, token='synthetic-bridge'):
+    async def client(self, token='synthetic-bridge', *, live=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         with patch.dict(os.environ, {'TGM_BRIDGE_TOKEN': token}, clear=True):
             settings = Settings.from_env(demo=True, data_dir=temp.name)
-        client = TestClient(TestServer(create_app(settings)))
+        if live:
+            settings = replace(settings, mode='live', public_origin='https://tg.zhangzk.cn',
+                               secure_cookie=True, sso_enabled=True)
+        client = TestClient(TestServer(create_app(settings, FakeGateway() if live else None)))
         self.addAsyncCleanup(client.close)
         await client.start_server()
         return client
@@ -34,7 +38,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await closed.get(url)).status, 404)
             for headers in ({}, {'X-Bridge-Token': 'wrong'}, {'X-Bridge-Token': '错误'}):
                 self.assertEqual((await client.get(url, headers=headers)).status, 403)
-            for key in ('CF-Connecting-IP', 'X-Forwarded-For', 'X-Real-IP', 'Forwarded', 'X-Forwarded-Proto'):
+            for key in ('CF-Connecting-IP', 'X-Forwarded-For', 'X-Real-IP', 'Forwarded', 'X-Forwarded-Proto',
+                        'CF-Ray', 'cF-other'):
                 headers = {'X-Bridge-Token': 'synthetic-bridge', key: ''}
                 self.assertEqual((await client.get(url, headers=headers)).status, 403)
             self.assertGreaterEqual((await client.post(url)).status, 400)
@@ -48,6 +53,63 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             else:
                 with self.assertRaises(web.HTTPForbidden):
                     authorize(req, 'test')
+
+    async def test_ticket_authorization_and_contract(self):
+        client = await self.client(live=True)
+        path = '/api/bridge/sso/ticket'
+        headers = {'Host': '127.0.0.1:20228', 'X-Bridge-Token': 'synthetic-bridge'}
+        for verb in ('GET', 'HEAD', 'PUT', 'OPTIONS', 'DELETE'):
+            response = await client.request(verb, path, headers=headers)
+            self.assertGreaterEqual(response.status, 400)
+        self.assertEqual((await client.post(path, json={}, headers={'Host': headers['Host']})).status, 403)
+        duplicate = [*headers.items(), ('X-Bridge-Token', headers['X-Bridge-Token'])]
+        self.assertEqual((await client.post(path, json={}, headers=duplicate)).status, 403)
+        for key in ('Origin', 'sEC-fetch-site', 'Sec-Fetch-Mode', 'Sec-Fetch-Other', 'CF-Ray',
+                    'cf-ipcountry', 'Forwarded', 'Via', 'X-Forwarded-Test', 'X-Real-IP',
+                    'True-Client-IP', 'X-Client-IP', 'X-Original-Forwarded-For', 'CF-Connecting-IPv6'):
+            response = await client.post(path, json={}, headers={**headers, key: ''})
+            self.assertEqual(response.status, 403, key)
+        for extra in ({'Host': 'tg.zhangzk.cn'}, {'Host': 'localhost:20228'},
+                      {'Host': '127.0.0.1'}, {'X-Bridge-Token': 'bad'}, {'Origin': 'https://tg.zhangzk.cn'}):
+            self.assertEqual((await client.post(path, json={}, headers=headers | extra)).status, 403)
+        app = client.server.app
+        remote = make_mocked_request('POST', path, headers=headers, app=app, transport=Mock())
+        remote.transport.get_extra_info.return_value = ('192.0.2.1', 1234)
+        self.assertEqual((await boundaries(remote, issue_ticket)).status, 403)
+        req = make_mocked_request('POST', path, headers=[*headers.items(), ('Host', headers['Host'])], app=app)
+        with self.assertRaises(web.HTTPForbidden):
+            await issue_ticket(req)
+        json_headers = headers | {'Content-Type': 'application/json'}
+        for raw in ('', '[]', 'null', '{"next":"/"}', '{"a":0,"a":0}', '{}' * 2, ' ' * 255 + '{}'):
+            self.assertGreaterEqual((await client.post(path, data=raw, headers=json_headers)).status, 400)
+        self.assertEqual((await client.post(path, data='{}', headers=headers)).status, 415)
+        self.assertEqual((await client.post(path + '?x=1', json={}, headers=headers)).status, 400)
+        self.assertFalse(app[RUNTIME].auth._tickets)
+        valid = await client.post(path, json={}, headers=headers)
+        self.assertEqual(valid.status, 200)
+        result = await valid.json()
+        self.assertEqual(set(result), {'ticket', 'ttl'})
+        self.assertEqual(result['ttl'], 30)
+        self.assertRegex(result['ticket'], r'^[a-zA-Z0-9_-]{43}\Z')
+        for path in ('summary', 'tasks', 'runs'):
+            self.assertEqual((await client.get('/api/bridge/' + path, headers=headers)).status, 200)
+
+    async def test_loopback_proxy_cannot_issue_with_correct_token(self):
+        backend = await self.client(live=True)
+        path = '/api/bridge/sso/ticket'
+
+        async def forward(request):
+            headers = {'Host': '127.0.0.1:20228', 'X-Bridge-Token': request.headers['X-Bridge-Token'],
+                       'CF-Ray': 'synthetic'}
+            result = await backend.post(path, headers=headers, json={})
+            return web.Response(status=result.status)
+
+        proxy = web.Application()
+        proxy.router.add_post(path, forward)
+        async with TestClient(TestServer(proxy)) as client:
+            headers = {'Host': 'tg.zhangzk.cn', 'X-Bridge-Token': 'synthetic-bridge'}
+            self.assertEqual((await client.post(path, json={}, headers=headers)).status, 403)
+        self.assertFalse(backend.server.app[RUNTIME].auth._tickets)
 
     async def test_contract_and_redaction(self):
         client = await self.client()
